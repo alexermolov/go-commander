@@ -195,13 +195,15 @@ const ruStrings = {
   'viewer.search': 'Поиск (Ctrl+F)',
   'viewer.save': 'Сохранить (F2)',
   'viewer.close': 'Закрыть (Esc)',
+  'viewer.actions': 'Действия редактора',
   'viewer.unsaved': 'Есть несохранённые изменения.',
   'viewer.saveAndClose': 'Сохранить и закрыть',
   'viewer.closeWithoutSave': 'Закрыть без сохранения',
   'viewer.loading': 'Загрузка…',
   'viewer.lineCol': 'Лн {line}, Кол {col}',
   'viewer.modified': '● изменено',
-  'viewer.hint': 'Ctrl+D — мультикурсор · Ctrl+F — поиск · F4 — режим правки',
+  'viewer.hint':
+    'Ctrl+D — мультикурсор · Ctrl+F — поиск · F4 — режим правки · Tab — кнопки · ←→ — выбор кнопки',
 } as const;
 
 type MessageKey = keyof typeof ruStrings;
@@ -374,13 +376,15 @@ const enStrings: Record<MessageKey, string> = {
   'viewer.search': 'Search (Ctrl+F)',
   'viewer.save': 'Save (F2)',
   'viewer.close': 'Close (Esc)',
+  'viewer.actions': 'Editor actions',
   'viewer.unsaved': 'You have unsaved changes.',
   'viewer.saveAndClose': 'Save and close',
   'viewer.closeWithoutSave': 'Close without saving',
   'viewer.loading': 'Loading…',
   'viewer.lineCol': 'Ln {line}, Col {col}',
   'viewer.modified': '● modified',
-  'viewer.hint': 'Ctrl+D — multi-cursor · Ctrl+F — search · F4 — edit mode',
+  'viewer.hint':
+    'Ctrl+D — multi-cursor · Ctrl+F — search · F4 — edit mode · Tab — buttons · ←→ — pick button',
 };
 
 // ------------------------------------------------------------------- plurals

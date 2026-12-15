@@ -26,6 +26,71 @@ interface Props {
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
+type FocusStep = 1 | -1 | 'first' | 'last';
+
+// moveButtonFocus implements roving focus inside a button row so the toolbar and
+// the unsaved-changes bar can be driven with the arrow keys. Returns true when
+// focus was moved.
+function moveButtonFocus(container: HTMLElement | null, step: FocusStep): boolean {
+  if (!container) {
+    return false;
+  }
+  const buttons = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+  );
+  if (buttons.length === 0) {
+    return false;
+  }
+  const active = document.activeElement as HTMLButtonElement | null;
+  const current = active ? buttons.indexOf(active) : -1;
+  let next: number;
+  if (step === 'first') {
+    next = 0;
+  } else if (step === 'last') {
+    next = buttons.length - 1;
+  } else if (current === -1) {
+    next = step > 0 ? 0 : buttons.length - 1;
+  } else {
+    next = (current + step + buttons.length) % buttons.length;
+  }
+  buttons[next].focus();
+  return true;
+}
+
+// buttonRowKeys maps arrow/Home/End keys to moveButtonFocus for a button row.
+function buttonRowKeys(
+  container: React.RefObject<HTMLDivElement | null>,
+): (e: React.KeyboardEvent<HTMLDivElement>) => void {
+  return (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) {
+      return;
+    }
+    let step: FocusStep | null = null;
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        step = 1;
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        step = -1;
+        break;
+      case 'Home':
+        step = 'first';
+        break;
+      case 'End':
+        step = 'last';
+        break;
+      default:
+        return;
+    }
+    if (moveButtonFocus(container.current, step)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+}
+
 export default function Viewer({ state, onClose, onToast }: Props) {
   const { t, tn } = useI18n();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -33,6 +98,8 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   const readOnlyComp = useRef(new Compartment());
   const wrapComp = useRef(new Compartment());
   const langComp = useRef(new Compartment());
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
 
   const [meta, setMeta] = useState<TextResult | null>(null);
   const [error, setError] = useState('');
@@ -168,6 +235,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
         e.preventDefault();
         if (confirmClose) {
           setConfirmClose(false);
+          viewRef.current?.focus();
         } else {
           requestClose();
         }
@@ -176,6 +244,14 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [confirmClose, requestClose]);
+
+  // Focus the default button as soon as the close confirmation appears, so the
+  // dialog can be answered from the keyboard alone.
+  useEffect(() => {
+    if (confirmClose) {
+      confirmRef.current?.querySelector<HTMLButtonElement>('button.btn-primary')?.focus();
+    }
+  }, [confirmClose]);
 
   const toggleEdit = useCallback(() => {
     if (state.virtual) {
@@ -192,6 +268,15 @@ export default function Viewer({ state, onClose, onToast }: Props) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const key = e.key;
+    // Tab moves focus out of the editor into the action buttons (the editor
+    // does not bind Tab, so its browser default is free for navigation).
+    // Shift+Tab enters the row from the other end.
+    if (key === 'Tab' && mountRef.current?.contains(e.target as Node)) {
+      e.preventDefault();
+      const row = confirmClose ? confirmRef.current : actionsRef.current;
+      moveButtonFocus(row, e.shiftKey ? 'last' : 'first');
+      return;
+    }
     if (key === 'F3') {
       e.preventDefault();
       e.stopPropagation();
@@ -253,7 +338,13 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           ) : null}
           {state.virtual ? <span className="badge badge-accent">{t('viewer.badgeArchiveReadonly')}</span> : null}
         </div>
-        <div className="viewer-actions">
+        <div
+          className="viewer-actions"
+          ref={actionsRef}
+          role="toolbar"
+          aria-label={t('viewer.actions')}
+          onKeyDown={buttonRowKeys(actionsRef)}
+        >
           <button
             className={`icon-btn ${edit ? 'icon-btn-on' : ''}`}
             onClick={toggleEdit}
@@ -294,7 +385,13 @@ export default function Viewer({ state, onClose, onToast }: Props) {
       </header>
 
       {confirmClose ? (
-        <div className="viewer-confirm">
+        <div
+          className="viewer-confirm"
+          ref={confirmRef}
+          role="group"
+          aria-label={t('viewer.unsaved')}
+          onKeyDown={buttonRowKeys(confirmRef)}
+        >
           <span>{t('viewer.unsaved')}</span>
           <button
             className="btn btn-primary"
@@ -311,7 +408,13 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           <button className="btn" onClick={onClose}>
             {t('viewer.closeWithoutSave')}
           </button>
-          <button className="btn" onClick={() => setConfirmClose(false)}>
+          <button
+            className="btn"
+            onClick={() => {
+              setConfirmClose(false);
+              viewRef.current?.focus();
+            }}
+          >
             {t('common.cancel')}
           </button>
         </div>

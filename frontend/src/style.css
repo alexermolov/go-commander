@@ -68,6 +68,14 @@ button {
   cursor: pointer;
 }
 
+/* Keyboard focus must stay visible now that toolbar buttons are reachable
+   with Tab / arrow keys. */
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 5px;
+}
+
 input {
   font-family: inherit;
   font-size: inherit;
