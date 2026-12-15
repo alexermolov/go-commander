@@ -1,0 +1,552 @@
+// Lightweight internationalization without external dependencies.
+//
+// Placeholders use the `{name}` form and are substituted from the params
+// object passed to `t`. Pluralized messages live in a separate dictionary and
+// are selected with `Intl.PluralRules`, so both Russian and English get the
+// correct word forms.
+
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+
+export type Language = 'ru' | 'en';
+
+export interface LanguageOption {
+  code: Language;
+  label: string;
+  locale: string;
+}
+
+export const LANGUAGES: LanguageOption[] = [
+  { code: 'ru', label: 'Русский', locale: 'ru-RU' },
+  { code: 'en', label: 'English', locale: 'en-US' },
+];
+
+const LOCALE_BY_LANG: Record<Language, string> = {
+  ru: 'ru-RU',
+  en: 'en-US',
+};
+
+// ------------------------------------------------------------------ messages
+
+const ruStrings = {
+  'app.language': 'Язык',
+  'app.commands': 'Команды',
+
+  'palette.placeholder': 'Команда или поиск…',
+  'palette.empty': 'Ничего не найдено',
+  'palette.hint': '↑↓ — выбор · Enter — выполнить · Esc — закрыть',
+  'palette.current': 'текущий',
+  'palette.group.navigation': 'Навигация',
+  'palette.group.tabs': 'Вкладки',
+  'palette.group.files': 'Файлы',
+  'palette.group.view': 'Просмотр',
+  'palette.group.bookmarks': 'Закладки',
+  'palette.group.lang': 'Язык',
+
+  'cmd.goUp': 'Перейти в родительскую папку',
+  'cmd.editPath': 'Перейти к пути…',
+  'cmd.switchPanel': 'Сменить активную панель',
+  'cmd.focusLeft': 'Фокус на левую панель',
+  'cmd.focusRight': 'Фокус на правую панель',
+  'cmd.refresh': 'Обновить активную панель',
+  'cmd.refreshBoth': 'Обновить обе панели',
+  'cmd.find': 'Найти файлы',
+  'cmd.drivesLeft': 'Открыть диски (левая панель)',
+  'cmd.drivesRight': 'Открыть диски (правая панель)',
+  'cmd.newTab': 'Новая вкладка',
+  'cmd.closeTab': 'Закрыть вкладку',
+  'cmd.nextTab': 'Следующая вкладка',
+  'cmd.prevTab': 'Предыдущая вкладка',
+  'cmd.view': 'Просмотр файла',
+  'cmd.edit': 'Редактировать файл',
+  'cmd.copy': 'Копировать в другую панель',
+  'cmd.move': 'Переместить в другую панель',
+  'cmd.newFolder': 'Новая папка',
+  'cmd.newFile': 'Новый файл',
+  'cmd.rename': 'Переименовать',
+  'cmd.delete': 'Удалить',
+  'cmd.selectAll': 'Выделить всё',
+  'cmd.clearSelection': 'Снять выделение',
+  'cmd.sortName': 'Сортировать по имени',
+  'cmd.sortExt': 'Сортировать по расширению',
+  'cmd.sortSize': 'Сортировать по размеру',
+  'cmd.sortDate': 'Сортировать по дате',
+  'cmd.showBookmarks': 'Показать закладки',
+  'cmd.addBookmark': 'Добавить текущую папку в закладки',
+  'cmd.langRu': 'Язык: Русский',
+  'cmd.langEn': 'Язык: English',
+
+  'common.cancel': 'Отмена',
+  'common.close': 'Закрыть',
+  'common.create': 'Создать',
+  'common.rename': 'Переименовать',
+
+  'dialog.newFolder.title': 'Новая папка',
+  'dialog.newFolder.label': 'Имя папки',
+  'dialog.newFile.title': 'Новый файл',
+  'dialog.newFile.label': 'Имя файла',
+  'dialog.rename.title': 'Переименование',
+  'dialog.rename.label': 'Новое имя',
+  'dialog.defaultNewFolder': 'Новая папка',
+  'dialog.defaultNewFile': 'Новый файл.txt',
+
+  'toast.thisIsFolder': 'Это папка',
+  'toast.editArchiveDisabled': 'Редактирование внутри архива недоступно',
+  'toast.moveFromArchive': 'Перемещать файлы из архива нельзя — используйте копирование',
+  'toast.cannotCreateFolderInArchive': 'Нельзя создавать папки внутри архива',
+  'toast.cannotCreateFileInArchive': 'Нельзя создавать файлы внутри архива',
+  'toast.cannotDeleteInArchive': 'Нельзя удалять файлы внутри архива',
+  'toast.cannotRenameInArchive': 'Нельзя переименовывать файлы внутри архива',
+  'toast.bookmarkAdded': 'Закладка добавлена',
+  'toast.mkdirFailed': 'Не удалось создать папку',
+  'toast.fileExists': 'Такой файл уже существует',
+  'toast.renameFailed': 'Не удалось переименовать',
+  'toast.opDone': '{op} завершено',
+  'toast.deleted': 'Удалено',
+  'toast.saved': 'Сохранено',
+  'toast.binaryEditDisabled': 'Двоичный файл нельзя редактировать',
+
+  'hotkey.view': 'Просмотр',
+  'hotkey.edit': 'Правка',
+  'hotkey.copy': 'Копировать',
+  'hotkey.move': 'Переместить',
+  'hotkey.mkdir': 'Новая папка',
+  'hotkey.delete': 'Удалить',
+  'hotkey.bookmarks': 'Закладки',
+  'hotkey.tab': 'Вкладка',
+  'hotkey.note': 'Enter — открыть · Backspace — вверх · Insert — выделить',
+
+  'panel.closeTab': 'Закрыть вкладку',
+  'panel.newTab': 'Новая вкладка (Ctrl+T)',
+  'panel.driveFree': 'свободно {size}',
+  'panel.archive': 'Архив',
+  'panel.filterPlaceholder': 'Быстрый фильтр…',
+  'panel.editPath': 'Изменить путь (Ctrl+L)',
+  'panel.pathPlaceholder': 'Введите путь и нажмите Enter…',
+  'panel.counts': '{folders}, {files}',
+  'panel.selected': '{count} выбрано, {size}',
+
+  'file.colName': 'Имя',
+  'file.colExt': 'Расш.',
+  'file.colSize': 'Размер',
+  'file.colDate': 'Дата',
+  'file.colAttrs': 'Атрибуты',
+  'file.dirPlaceholder': '<ПАПКА>',
+  'file.empty': 'Папка пуста',
+
+  'finder.title': 'Поиск файлов',
+  'finder.root': 'Где искать',
+  'finder.mask': 'Маска (например, *.txt; *.md)',
+  'finder.text': 'Текст в файле (содержимое)',
+  'finder.textPlaceholder': 'искать в содержимом…',
+  'finder.recursive': 'Включая подпапки',
+  'finder.caseSensitive': 'Учитывать регистр',
+  'finder.search': 'Найти',
+  'finder.searching': 'Поиск…',
+  'finder.empty': 'Ничего не найдено',
+  'finder.count': 'Найдено: {n}',
+  'finder.truncated': 'показаны не все результаты',
+  'finder.hint': 'Двойной клик — перейти к файлу',
+  'finder.keys':
+    'Tab — поля · ↑↓ — перемещение · F3 — просмотр · F4 — правка · Enter — найти · Esc — закрыть',
+  'finder.results': 'Результаты поиска',
+  'finder.resize': 'Потяните, чтобы изменить размер',
+  'finder.canceled': 'поиск прерван',
+
+  'op.copy.title': 'Копирование',
+  'op.move.title': 'Перемещение',
+  'op.copy.verb': 'Копировать',
+  'op.move.verb': 'Переместить',
+
+  'dialog.enterDest': 'Укажите папку назначения',
+  'dialog.destFolder': 'Папка назначения',
+  'dialog.canceled': 'Отменено',
+  'dialog.unknownError': 'Неизвестная ошибка',
+  'dialog.fileExists': 'Файл уже существует:',
+  'dialog.running': 'Выполняется…',
+  'dialog.filesProgress': '{done} / {total} файлов',
+  'dialog.overwriteAll': 'Перезаписать все',
+  'dialog.skipAll': 'Пропустить все',
+  'dialog.recycleUnavailable': 'Корзина недоступна: {error}',
+  'dialog.deleteFailed': 'Не удалось удалить',
+  'dialog.delete.title': 'Удаление',
+  'dialog.andMore': '…и ещё {n}',
+  'dialog.toRecycle': 'В корзину',
+  'dialog.permanentHint': 'Файлы будут удалены безвозвратно.',
+  'dialog.deleting': 'Удаление…',
+  'dialog.deleteToRecycle': 'Удалить в корзину',
+  'dialog.deletePermanently': 'Удалить безвозвратно',
+
+  'menu.bookmarks': 'Закладки',
+  'menu.drives': 'Диски',
+  'menu.noBookmarks': 'Закладок пока нет',
+  'menu.removeBookmark': 'Удалить закладку (Del)',
+  'menu.addCurrentTitle': 'Добавить {path}',
+  'menu.addCurrent': 'Добавить текущую папку',
+  'menu.bookmarksHint': '↑↓ — выбор, Enter — перейти, Del — удалить',
+  'menu.freeOf': '{free} свободно из {total}',
+
+  'viewer.badgeBinary': 'бинарный',
+  'viewer.badgeTruncated': 'загружено не всё',
+  'viewer.badgeArchiveReadonly': 'архив: только чтение',
+  'viewer.edit': 'Редактировать (F4)',
+  'viewer.wrap': 'Перенос строк (Alt+W)',
+  'viewer.search': 'Поиск (Ctrl+F)',
+  'viewer.save': 'Сохранить (F2)',
+  'viewer.close': 'Закрыть (Esc)',
+  'viewer.unsaved': 'Есть несохранённые изменения.',
+  'viewer.saveAndClose': 'Сохранить и закрыть',
+  'viewer.closeWithoutSave': 'Закрыть без сохранения',
+  'viewer.loading': 'Загрузка…',
+  'viewer.lineCol': 'Лн {line}, Кол {col}',
+  'viewer.modified': '● изменено',
+  'viewer.hint': 'Ctrl+D — мультикурсор · Ctrl+F — поиск · F4 — режим правки',
+} as const;
+
+type MessageKey = keyof typeof ruStrings;
+
+const enStrings: Record<MessageKey, string> = {
+  'app.language': 'Language',
+  'app.commands': 'Commands',
+
+  'palette.placeholder': 'Type a command or search…',
+  'palette.empty': 'No matching commands',
+  'palette.hint': '↑↓ — select · Enter — run · Esc — close',
+  'palette.current': 'current',
+  'palette.group.navigation': 'Navigation',
+  'palette.group.tabs': 'Tabs',
+  'palette.group.files': 'Files',
+  'palette.group.view': 'View',
+  'palette.group.bookmarks': 'Bookmarks',
+  'palette.group.lang': 'Language',
+
+  'cmd.goUp': 'Go to parent folder',
+  'cmd.editPath': 'Go to path…',
+  'cmd.switchPanel': 'Switch active panel',
+  'cmd.focusLeft': 'Focus left panel',
+  'cmd.focusRight': 'Focus right panel',
+  'cmd.refresh': 'Refresh active panel',
+  'cmd.refreshBoth': 'Refresh both panels',
+  'cmd.find': 'Find files',
+  'cmd.drivesLeft': 'Open drives (left panel)',
+  'cmd.drivesRight': 'Open drives (right panel)',
+  'cmd.newTab': 'New tab',
+  'cmd.closeTab': 'Close tab',
+  'cmd.nextTab': 'Next tab',
+  'cmd.prevTab': 'Previous tab',
+  'cmd.view': 'View file',
+  'cmd.edit': 'Edit file',
+  'cmd.copy': 'Copy to other panel',
+  'cmd.move': 'Move to other panel',
+  'cmd.newFolder': 'New folder',
+  'cmd.newFile': 'New file',
+  'cmd.rename': 'Rename',
+  'cmd.delete': 'Delete',
+  'cmd.selectAll': 'Select all',
+  'cmd.clearSelection': 'Clear selection',
+  'cmd.sortName': 'Sort by name',
+  'cmd.sortExt': 'Sort by extension',
+  'cmd.sortSize': 'Sort by size',
+  'cmd.sortDate': 'Sort by date',
+  'cmd.showBookmarks': 'Show bookmarks',
+  'cmd.addBookmark': 'Add current folder to bookmarks',
+  'cmd.langRu': 'Language: Russian',
+  'cmd.langEn': 'Language: English',
+
+  'common.cancel': 'Cancel',
+  'common.close': 'Close',
+  'common.create': 'Create',
+  'common.rename': 'Rename',
+
+  'dialog.newFolder.title': 'New folder',
+  'dialog.newFolder.label': 'Folder name',
+  'dialog.newFile.title': 'New file',
+  'dialog.newFile.label': 'File name',
+  'dialog.rename.title': 'Rename',
+  'dialog.rename.label': 'New name',
+  'dialog.defaultNewFolder': 'New folder',
+  'dialog.defaultNewFile': 'New file.txt',
+
+  'toast.thisIsFolder': 'This is a folder',
+  'toast.editArchiveDisabled': 'Editing inside an archive is not supported',
+  'toast.moveFromArchive': 'Cannot move files out of an archive — use copy instead',
+  'toast.cannotCreateFolderInArchive': 'Cannot create folders inside an archive',
+  'toast.cannotCreateFileInArchive': 'Cannot create files inside an archive',
+  'toast.cannotDeleteInArchive': 'Cannot delete files inside an archive',
+  'toast.cannotRenameInArchive': 'Cannot rename files inside an archive',
+  'toast.bookmarkAdded': 'Bookmark added',
+  'toast.mkdirFailed': 'Could not create folder',
+  'toast.fileExists': 'File already exists',
+  'toast.renameFailed': 'Could not rename',
+  'toast.opDone': '{op} completed',
+  'toast.deleted': 'Deleted',
+  'toast.saved': 'Saved',
+  'toast.binaryEditDisabled': 'Cannot edit a binary file',
+
+  'hotkey.view': 'View',
+  'hotkey.edit': 'Edit',
+  'hotkey.copy': 'Copy',
+  'hotkey.move': 'Move',
+  'hotkey.mkdir': 'New folder',
+  'hotkey.delete': 'Delete',
+  'hotkey.bookmarks': 'Bookmarks',
+  'hotkey.tab': 'Tab',
+  'hotkey.note': 'Enter — open · Backspace — up · Insert — select',
+
+  'panel.closeTab': 'Close tab',
+  'panel.newTab': 'New tab (Ctrl+T)',
+  'panel.driveFree': '{size} free',
+  'panel.archive': 'Archive',
+  'panel.filterPlaceholder': 'Quick filter…',
+  'panel.editPath': 'Edit path (Ctrl+L)',
+  'panel.pathPlaceholder': 'Enter a path and press Enter…',
+  'panel.counts': '{folders}, {files}',
+  'panel.selected': '{count} selected, {size}',
+
+  'file.colName': 'Name',
+  'file.colExt': 'Ext',
+  'file.colSize': 'Size',
+  'file.colDate': 'Date',
+  'file.colAttrs': 'Attributes',
+  'file.dirPlaceholder': '<DIR>',
+  'file.empty': 'Folder is empty',
+
+  'finder.title': 'Find files',
+  'finder.root': 'Search in',
+  'finder.mask': 'Mask (e.g. *.txt; *.md)',
+  'finder.text': 'Text in file (contents)',
+  'finder.textPlaceholder': 'search file contents…',
+  'finder.recursive': 'Include subfolders',
+  'finder.caseSensitive': 'Case sensitive',
+  'finder.search': 'Find',
+  'finder.searching': 'Searching…',
+  'finder.empty': 'Nothing found',
+  'finder.count': 'Found: {n}',
+  'finder.truncated': 'showing first results',
+  'finder.hint': 'Double-click to reveal',
+  'finder.keys':
+    'Tab — cycle · ↑↓ — move · F3 — view · F4 — edit · Enter — find · Esc — close',
+  'finder.results': 'Search results',
+  'finder.resize': 'Drag to resize',
+  'finder.canceled': 'search canceled',
+
+  'op.copy.title': 'Copying',
+  'op.move.title': 'Moving',
+  'op.copy.verb': 'Copy',
+  'op.move.verb': 'Move',
+
+  'dialog.enterDest': 'Enter a destination folder',
+  'dialog.destFolder': 'Destination folder',
+  'dialog.canceled': 'Canceled',
+  'dialog.unknownError': 'Unknown error',
+  'dialog.fileExists': 'File already exists:',
+  'dialog.running': 'In progress…',
+  'dialog.filesProgress': '{done} / {total} files',
+  'dialog.overwriteAll': 'Overwrite all',
+  'dialog.skipAll': 'Skip all',
+  'dialog.recycleUnavailable': 'Recycle bin unavailable: {error}',
+  'dialog.deleteFailed': 'Could not delete',
+  'dialog.delete.title': 'Delete',
+  'dialog.andMore': '…and {n} more',
+  'dialog.toRecycle': 'Move to recycle bin',
+  'dialog.permanentHint': 'Files will be deleted permanently.',
+  'dialog.deleting': 'Deleting…',
+  'dialog.deleteToRecycle': 'Delete to recycle bin',
+  'dialog.deletePermanently': 'Delete permanently',
+
+  'menu.bookmarks': 'Bookmarks',
+  'menu.drives': 'Drives',
+  'menu.noBookmarks': 'No bookmarks yet',
+  'menu.removeBookmark': 'Remove bookmark (Del)',
+  'menu.addCurrentTitle': 'Add {path}',
+  'menu.addCurrent': 'Add current folder',
+  'menu.bookmarksHint': '↑↓ — select, Enter — go, Del — remove',
+  'menu.freeOf': '{free} free of {total}',
+
+  'viewer.badgeBinary': 'binary',
+  'viewer.badgeTruncated': 'partially loaded',
+  'viewer.badgeArchiveReadonly': 'archive: read-only',
+  'viewer.edit': 'Edit (F4)',
+  'viewer.wrap': 'Word wrap (Alt+W)',
+  'viewer.search': 'Search (Ctrl+F)',
+  'viewer.save': 'Save (F2)',
+  'viewer.close': 'Close (Esc)',
+  'viewer.unsaved': 'You have unsaved changes.',
+  'viewer.saveAndClose': 'Save and close',
+  'viewer.closeWithoutSave': 'Close without saving',
+  'viewer.loading': 'Loading…',
+  'viewer.lineCol': 'Ln {line}, Col {col}',
+  'viewer.modified': '● modified',
+  'viewer.hint': 'Ctrl+D — multi-cursor · Ctrl+F — search · F4 — edit mode',
+};
+
+// ------------------------------------------------------------------- plurals
+
+interface PluralForms {
+  zero?: string;
+  one?: string;
+  two?: string;
+  few?: string;
+  many?: string;
+  other: string;
+}
+
+const ruPlurals = {
+  'panel.folders': { one: '{n} папка', few: '{n} папки', many: '{n} папок', other: '{n} папки' },
+  'panel.files': { one: '{n} файл', few: '{n} файла', many: '{n} файлов', other: '{n} файла' },
+  'dialog.objects': { one: '{n} объект', few: '{n} объекта', many: '{n} объектов', other: '{n} объекта' },
+  'viewer.cursors': { one: '{n} курсор', few: '{n} курсора', many: '{n} курсоров', other: '{n} курсора' },
+} satisfies Record<string, PluralForms>;
+
+type PluralKey = keyof typeof ruPlurals;
+
+const enPlurals: Record<PluralKey, PluralForms> = {
+  'panel.folders': { one: '{n} folder', other: '{n} folders' },
+  'panel.files': { one: '{n} file', other: '{n} files' },
+  'dialog.objects': { one: '{n} item', other: '{n} items' },
+  'viewer.cursors': { one: '{n} cursor', other: '{n} cursors' },
+};
+
+const STRINGS: Record<Language, Record<MessageKey, string>> = {
+  ru: ruStrings,
+  en: enStrings,
+};
+
+const PLURALS: Record<Language, Record<PluralKey, PluralForms>> = {
+  ru: ruPlurals,
+  en: enPlurals,
+};
+
+// -------------------------------------------------------------- pure helpers
+
+export type TranslationParams = Record<string, string | number>;
+
+function interpolate(template: string, params?: TranslationParams): string {
+  if (!params) {
+    return template;
+  }
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in params ? String(params[key]) : match,
+  );
+}
+
+const pluralRules: Partial<Record<Language, Intl.PluralRules>> = {};
+
+function rulesFor(lang: Language): Intl.PluralRules {
+  let rules = pluralRules[lang];
+  if (!rules) {
+    rules = new Intl.PluralRules(lang);
+    pluralRules[lang] = rules;
+  }
+  return rules;
+}
+
+const numberFormats: Partial<Record<Language, Intl.NumberFormat>> = {};
+
+function numberFormat(lang: Language): Intl.NumberFormat {
+  let fmt = numberFormats[lang];
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(LOCALE_BY_LANG[lang]);
+    numberFormats[lang] = fmt;
+  }
+  return fmt;
+}
+
+export function getLocale(lang: Language): string {
+  return LOCALE_BY_LANG[lang];
+}
+
+function translate(lang: Language, key: MessageKey, params?: TranslationParams): string {
+  return interpolate(STRINGS[lang][key], params);
+}
+
+function translatePlural(
+  lang: Language,
+  key: PluralKey,
+  count: number,
+  params?: TranslationParams,
+): string {
+  const forms = PLURALS[lang][key];
+  const category = rulesFor(lang).select(count);
+  const template = forms[category] ?? forms.other;
+  return interpolate(template, { n: numberFormat(lang).format(count), ...params });
+}
+
+// The active language is also mirrored in module state so non-React helpers
+// (date/count formatting, sorting) can follow it without prop drilling.
+const STORAGE_KEY = 'go-commander.lang';
+
+export function detectLanguage(): Language {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === 'ru' || saved === 'en') {
+      return saved;
+    }
+    const nav = window.navigator.language?.toLowerCase() ?? '';
+    if (nav.startsWith('ru')) {
+      return 'ru';
+    }
+  } catch {
+    // localStorage may be unavailable in restricted contexts
+  }
+  return 'en';
+}
+
+let currentLanguage: Language = detectLanguage();
+
+export function getLanguage(): Language {
+  return currentLanguage;
+}
+
+// ------------------------------------------------------------------ React API
+
+export interface I18nValue {
+  lang: Language;
+  setLang: (lang: Language) => void;
+  t: (key: MessageKey, params?: TranslationParams) => string;
+  tn: (key: PluralKey, count: number, params?: TranslationParams) => string;
+  formatCount: (n: number) => string;
+}
+
+const I18nContext = createContext<I18nValue | null>(null);
+
+export function I18nProvider({ children }: { children: React.ReactNode }) {
+  const [lang, setLangState] = useState<Language>(() => currentLanguage);
+
+  currentLanguage = lang;
+
+  useEffect(() => {
+    currentLanguage = lang;
+    document.documentElement.lang = lang;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, lang);
+    } catch {
+      // ignore persistence failures
+    }
+  }, [lang]);
+
+  const setLang = useCallback((next: Language) => {
+    currentLanguage = next;
+    setLangState(next);
+  }, []);
+
+  const value = useMemo<I18nValue>(
+    () => ({
+      lang,
+      setLang,
+      t: (key, params) => translate(lang, key, params),
+      tn: (key, count, params) => translatePlural(lang, key, count, params),
+      formatCount: (n) => numberFormat(lang).format(n),
+    }),
+    [lang, setLang],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) {
+    throw new Error('useI18n must be used within an I18nProvider');
+  }
+  return ctx;
+}

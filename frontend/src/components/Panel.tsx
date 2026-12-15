@@ -1,0 +1,259 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
+import type { Drive, PanelState, Side, SortKey } from '../types';
+import { useI18n } from '../i18n';
+import { baseName, formatCount, formatSize } from '../utils';
+import FileTable, { type Row } from './FileTable';
+
+interface Props {
+  side: Side;
+  panel: PanelState;
+  active: boolean;
+  drives: Drive[];
+  rows: Row[];
+  virtual: boolean;
+  realPath: string;
+  innerPath: string;
+  onFocus: () => void;
+  onNavigate: (path: string) => void;
+  onCursor: (index: number) => void;
+  onActivateRow: (row: Row) => void;
+  onToggleSelect: (name: string) => void;
+  onSort: (key: SortKey) => void;
+  onFilter: (value: string) => void;
+  onNewTab: () => void;
+  onCloseTab: () => void;
+  onSelectTab: (index: number) => void;
+  filterRef: React.RefObject<HTMLInputElement | null>;
+  pathEditTick: number;
+}
+
+export default function Panel({
+  side,
+  panel,
+  active,
+  drives,
+  rows,
+  virtual,
+  realPath,
+  innerPath,
+  onFocus,
+  onNavigate,
+  onCursor,
+  onActivateRow,
+  onToggleSelect,
+  onSort,
+  onFilter,
+  onNewTab,
+  onCloseTab,
+  onSelectTab,
+  filterRef,
+  pathEditTick,
+}: Props) {
+  const { t, tn } = useI18n();
+  const tab = panel.tabs[panel.active];
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const pathInputRef = useRef<HTMLInputElement>(null);
+  const lastPathTick = useRef(0);
+  const [editingPath, setEditingPath] = useState(false);
+  const [pathDraft, setPathDraft] = useState('');
+
+  useEffect(() => {
+    if (active) {
+      bodyRef.current?.focus();
+    }
+  }, [active]);
+
+  const beginPathEdit = useCallback(() => {
+    setPathDraft(tab.path);
+    setEditingPath(true);
+  }, [tab.path]);
+
+  // Ctrl+L (or the palette command) asks the active panel to edit its path.
+  useEffect(() => {
+    if (pathEditTick > lastPathTick.current) {
+      lastPathTick.current = pathEditTick;
+      if (active) {
+        beginPathEdit();
+      }
+    }
+  }, [pathEditTick, active, beginPathEdit]);
+
+  useEffect(() => {
+    if (editingPath) {
+      pathInputRef.current?.focus();
+      pathInputRef.current?.select();
+    }
+  }, [editingPath]);
+
+  const commitPath = () => {
+    const next = pathDraft.trim().replace(/^["']+|["']+$/g, '');
+    setEditingPath(false);
+    bodyRef.current?.focus();
+    if (next && next !== tab.path) {
+      onNavigate(next);
+    }
+  };
+
+  const files = tab.entries.filter((e) => !e.isDir).length;
+  const dirs = tab.entries.filter((e) => e.isDir).length;
+  const selectedSet = new Set(tab.selected);
+  const selSize = tab.entries
+    .filter((e) => selectedSet.has(e.name) && !e.isDir)
+    .reduce((acc, e) => acc + e.size, 0);
+
+  return (
+    <section
+      className={`panel ${active ? 'active' : ''}`}
+      onMouseDown={() => onFocus()}
+      data-side={side}
+    >
+      <div className="panel-tabs">
+        {panel.tabs.map((tabItem, index) => (
+          <button
+            key={tabItem.id}
+            className={`tab ${index === panel.active ? 'tab-active' : ''}`}
+            onClick={() => onSelectTab(index)}
+            title={tabItem.path}
+          >
+            <FolderOpen size={12} className="tab-icon" />
+            <span className="tab-label">{baseName(tabItem.path) || tabItem.path}</span>
+            {panel.tabs.length > 1 ? (
+              <span
+                className="tab-close"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (index === panel.active) {
+                    onCloseTab();
+                  } else {
+                    onSelectTab(index);
+                    setTimeout(onCloseTab, 0);
+                  }
+                }}
+                role="button"
+                aria-label={t('panel.closeTab')}
+              >
+                <X size={11} />
+              </span>
+            ) : null}
+          </button>
+        ))}
+        <button className="tab-add" onClick={onNewTab} title={t('panel.newTab')}>
+          <Plus size={13} />
+        </button>
+      </div>
+
+      <div className="panel-toolbar">
+        <div className="drives">
+          {drives.map((d) => (
+            <button
+              key={d.path}
+              className={`drive-btn ${tab.path.startsWith(d.path) ? 'drive-current' : ''}`}
+              title={`${d.path} ${d.label ? `(${d.label})` : ''} — ${t('panel.driveFree', { size: formatSize(d.free) })}`}
+              onClick={() => onNavigate(d.path)}
+            >
+              {d.label ? d.label.slice(0, 2) : d.path.slice(0, 2)}
+            </button>
+          ))}
+        </div>
+        <div
+          className="pathbar"
+          title={editingPath ? undefined : `${tab.path}\n${t('panel.editPath')}`}
+          onMouseDown={(e) => {
+            if (!editingPath) {
+              e.preventDefault();
+              beginPathEdit();
+            }
+          }}
+        >
+          {editingPath ? (
+            <input
+              ref={pathInputRef}
+              className="path-input"
+              value={pathDraft}
+              placeholder={t('panel.pathPlaceholder')}
+              spellCheck={false}
+              autoComplete="off"
+              data-path-input="true"
+              onChange={(e) => setPathDraft(e.target.value)}
+              onBlur={() => setEditingPath(false)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitPath();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditingPath(false);
+                  bodyRef.current?.focus();
+                }
+              }}
+            />
+          ) : virtual ? (
+            <>
+              <HardDrive size={12} className="path-icon" />
+              <span className="path-chip" title={t('panel.archive')}>
+                {baseName(realPath)}
+              </span>
+              <ChevronRight size={12} className="path-sep" />
+              <span className="path-inner">{innerPath === '.' ? '' : innerPath}</span>
+            </>
+          ) : (
+            <span className="path-real">{tab.path}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="panel-body" ref={bodyRef} tabIndex={-1}>
+        <FileTable
+          rows={rows}
+          cursor={tab.cursor}
+          selected={selectedSet}
+          sort={tab.sort}
+          loading={tab.loading}
+          error={tab.error}
+          onCursor={onCursor}
+          onActivate={onActivateRow}
+          onToggleSelect={onToggleSelect}
+          onSort={onSort}
+        />
+      </div>
+
+      <div className="panel-footer">
+        <input
+          ref={filterRef}
+          className="quick-filter"
+          placeholder={t('panel.filterPlaceholder')}
+          value={tab.filter}
+          onChange={(e) => onFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              onFilter('');
+              e.currentTarget.blur();
+              e.stopPropagation();
+            } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+              e.currentTarget.blur();
+              e.preventDefault();
+            }
+          }}
+        />
+        <span className="counts">
+          {t('panel.counts', {
+            folders: tn('panel.folders', dirs),
+            files: tn('panel.files', files),
+          })}
+        </span>
+        {tab.selected.length > 0 ? (
+          <span className="selected-info">
+            {t('panel.selected', {
+              count: formatCount(tab.selected.length),
+              size: formatSize(selSize),
+            })}
+          </span>
+        ) : null}
+        {tab.loading ? <span className="loading-dot">…</span> : null}
+      </div>
+    </section>
+  );
+}

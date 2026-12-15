@@ -1,0 +1,181 @@
+// Path and formatting helpers.
+//
+// Paths are virtual: they may traverse into archives, e.g.
+//   C:\dir\pack.zip\docs\guide.txt
+// The root of an archive is denoted by a trailing separator:
+//   C:\dir\pack.zip\
+
+import { getLanguage, getLocale } from './i18n';
+
+const ARCHIVE_EXTS = [
+  '.zip', '.jar', '.war', '.apk', '.7z', '.rar',
+  '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tbz',
+  '.tar.xz', '.txz', '.tar.zst', '.tar.lz4', '.tar.lz', '.tar.sz', '.tar.s2',
+  '.gz', '.bz2', '.xz', '.zst', '.lz4', '.sz', '.s2', '.lz',
+];
+
+export function isArchiveName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return ARCHIVE_EXTS.some((ext) => lower.endsWith(ext));
+}
+
+const SEP = '\\';
+
+export function isSep(ch: string): boolean {
+  return ch === '/' || ch === '\\';
+}
+
+export function baseName(p: string): string {
+  const s = p.replace(/[\\/]+$/, '');
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  return i < 0 ? s : s.slice(i + 1);
+}
+
+// parentOf returns the parent location of a virtual path, or null for roots.
+export function parentOf(p: string): string | null {
+  const s = p.replace(/[\\/]+$/, '');
+  if (!s) {
+    return null;
+  }
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  if (i < 0) {
+    return null; // "C:" or bare name
+  }
+  let parent = s.slice(0, i);
+  if (!parent) {
+    return null;
+  }
+  if (/^[A-Za-z]:$/.test(parent)) {
+    parent += SEP; // drive root
+  } else if (isArchiveName(parent)) {
+    parent = parent.replace(/[\\/]+$/, '') + SEP; // archive root keeps trailing sep
+  }
+  return parent;
+}
+
+// joinPath appends a child to a location, preserving the archive-root marker.
+export function joinPath(p: string, name: string): string {
+  if (p.endsWith('\\') || p.endsWith('/')) {
+    return p + name;
+  }
+  return p + SEP + name;
+}
+
+// isVirtualPath reports whether the path traverses into an archive.
+export function isVirtualPath(p: string): boolean {
+  const endsWithSep = /[\\/]$/.test(p);
+  const comps = p.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  for (let i = 0; i < comps.length; i++) {
+    if (isArchiveName(comps[i]) && (i < comps.length - 1 || endsWithSep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// archiveFileOf returns the real path of the archive a virtual path lives in.
+export function archiveFileOf(p: string): string | null {
+  if (!isVirtualPath(p)) {
+    return null;
+  }
+  const comps = p.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  for (let i = 0; i < comps.length; i++) {
+    if (isArchiveName(comps[i])) {
+      return comps.slice(0, i + 1).join(SEP);
+    }
+  }
+  return null;
+}
+
+// hostDirOf returns the real directory containing the archive of a virtual
+// path, or null when the path is real.
+export function hostDirOf(p: string): string | null {
+  const archive = archiveFileOf(p);
+  if (!archive) {
+    return null;
+  }
+  return parentOf(archive);
+}
+
+// innerPathOf returns the slash-separated path inside the archive ("" for
+// real paths and for the archive root).
+export function innerPathOf(p: string): string {
+  const comps = p.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  for (let i = 0; i < comps.length; i++) {
+    if (isArchiveName(comps[i]) && i < comps.length - 1) {
+      return comps.slice(i + 1).join('/');
+    }
+  }
+  return '';
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes === 0) {
+    return '0';
+  }
+  const units = ['B', 'K', 'M', 'G', 'T', 'P'];
+  let v = bytes;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  if (u === 0) {
+    return `${bytes} B`;
+  }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return `${v.toFixed(digits)}${units[u]}`;
+}
+
+export function formatDate(ms: number): string {
+  if (!ms) {
+    return '';
+  }
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const date =
+    getLanguage() === 'en'
+      ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`
+      : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+  return `${date} ${time}`;
+}
+
+export function formatCount(n: number): string {
+  return n.toLocaleString(getLocale(getLanguage()));
+}
+
+export function uid(): string {
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+// sortEntries sorts by key, keeping directories first.
+export function sortEntries<T extends { isDir: boolean; name: string; ext: string; size: number; modTime: number }>(
+  entries: T[],
+  key: 'name' | 'ext' | 'size' | 'date',
+  dir: 1 | -1,
+): T[] {
+  const cmp = (a: T, b: T): number => {
+    if (a.isDir !== b.isDir) {
+      return a.isDir ? -1 : 1;
+    }
+    const locale = getLocale(getLanguage());
+    let r = 0;
+    switch (key) {
+      case 'ext':
+        r = a.ext.localeCompare(b.ext, locale, { sensitivity: 'base' }) ||
+          a.name.localeCompare(b.name, locale, { sensitivity: 'base', numeric: true });
+        break;
+      case 'size':
+        r = a.size - b.size || a.name.localeCompare(b.name, locale, { sensitivity: 'base' });
+        break;
+      case 'date':
+        r = a.modTime - b.modTime || a.name.localeCompare(b.name, locale, { sensitivity: 'base' });
+        break;
+      default:
+        r = a.name.localeCompare(b.name, locale, { sensitivity: 'base', numeric: true });
+    }
+    return r * dir;
+  };
+  return [...entries].sort(cmp);
+}

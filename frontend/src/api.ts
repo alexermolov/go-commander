@@ -1,0 +1,109 @@
+// Thin wrappers over the Wails-injected bindings (window.go / window.runtime).
+// Using window.* directly avoids depending on generated wailsjs modules.
+
+import type {
+  AppConfig,
+  DeleteRequest,
+  Drive,
+  FindBatch,
+  FindDone,
+  FindRequest,
+  FindStartResult,
+  ListResult,
+  OpResult,
+  Progress,
+  RunRequest,
+  SplitInfo,
+  TextResult,
+} from './types';
+
+type AnyFn = (...args: unknown[]) => Promise<unknown>;
+
+interface Runtime {
+  EventsOn: (name: string, cb: (...data: unknown[]) => void) => () => void;
+  EventsOff: (name: string) => void;
+}
+
+declare global {
+  interface Window {
+    go?: {
+      main: {
+        FS: Record<string, AnyFn>;
+        Ops: Record<string, AnyFn>;
+        Viewer: Record<string, AnyFn>;
+        ConfigService: Record<string, AnyFn>;
+      };
+    };
+    runtime?: Runtime;
+  }
+}
+
+export const isWails = (): boolean => Boolean(window.go?.main);
+
+function bindings(): NonNullable<Window['go']>['main'] {
+  if (!window.go?.main) {
+    throw new Error('Wails bindings are unavailable (run via "wails dev" or the built app)');
+  }
+  return window.go.main;
+}
+
+export const api = {
+  list: (path: string) => bindings().FS.List(path) as Promise<ListResult>,
+  split: (path: string) => bindings().FS.Split(path) as Promise<SplitInfo>,
+  drives: () => bindings().FS.Drives() as Promise<Drive[]>,
+  homeDir: () => bindings().FS.HomeDir() as Promise<string>,
+  openWith: (path: string) => bindings().FS.OpenWith(path) as Promise<string>,
+  exists: (path: string) => bindings().FS.Exists(path) as Promise<boolean>,
+  findStart: (req: FindRequest) =>
+    bindings().FS.FindStart(req) as Promise<FindStartResult>,
+  findCancel: (searchId: string) =>
+    bindings().FS.FindCancel(searchId) as Promise<boolean>,
+
+  run: (req: RunRequest) => bindings().Ops.Run(req) as Promise<OpResult>,
+  cancel: (opId: string) => bindings().Ops.Cancel(opId) as Promise<boolean>,
+  deletePaths: (req: DeleteRequest) => bindings().Ops.Delete(req) as Promise<OpResult>,
+  mkdir: (path: string) => bindings().Ops.Mkdir(path) as Promise<OpResult>,
+  rename: (oldPath: string, newPath: string) =>
+    bindings().Ops.Rename(oldPath, newPath) as Promise<OpResult>,
+
+  read: (path: string, limit = 8 << 20) =>
+    bindings().Viewer.Read({ path, limit }) as Promise<TextResult>,
+  write: (path: string, content: string) =>
+    bindings().Viewer.Write(path, content) as Promise<string>,
+
+  loadConfig: () => bindings().ConfigService.Load() as Promise<AppConfig>,
+  saveConfig: (cfg: AppConfig) => bindings().ConfigService.Save(cfg) as Promise<string>,
+};
+
+// onProgress subscribes to operation progress events and returns an unsubscribe fn.
+export function onProgress(cb: (p: Progress) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('op:progress', (...args: unknown[]) => {
+    cb(args[0] as Progress);
+  });
+}
+
+// onFindResults receives batches of hits from a running search.
+export function onFindResults(cb: (batch: FindBatch) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('find:results', (...args: unknown[]) => {
+    cb(args[0] as FindBatch);
+  });
+}
+
+// onFindDone receives the completion event of a search.
+export function onFindDone(cb: (done: FindDone) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('find:done', (...args: unknown[]) => {
+    cb(args[0] as FindDone);
+  });
+}

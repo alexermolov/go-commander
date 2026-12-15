@@ -1,0 +1,173 @@
+// Types mirroring the Go bindings (see fs.go, ops.go, viewer.go, config.go).
+
+export interface Entry {
+  name: string;
+  size: number;
+  mode: string;
+  modTime: number; // unix millis
+  isDir: boolean;
+  isArchive: boolean;
+  isSymlink: boolean;
+  ext: string;
+}
+
+export interface ListResult {
+  path: string;
+  entries: Entry[];
+  error?: string;
+}
+
+export interface SplitInfo {
+  real: string;
+  inner: string;
+  virtual: boolean;
+}
+
+export type DriveKind = 'fixed' | 'removable' | 'network' | 'cdrom' | 'ram' | 'unknown';
+
+export interface Drive {
+  path: string;
+  label: string;
+  kind: DriveKind;
+  total: number;
+  free: number;
+}
+
+export interface Progress {
+  opId: string;
+  op: string;
+  done: number;
+  total: number;
+  files: number;
+  totalFiles: number;
+  file: string;
+  finished: boolean;
+  canceled: boolean;
+  error?: string;
+}
+
+export interface OpResult {
+  ok: boolean;
+  conflict?: string;
+  error?: string;
+  canceled: boolean;
+}
+
+export interface RunRequest {
+  opId: string;
+  op: 'copy' | 'move';
+  sources: string[];
+  destDir: string;
+  mode: 'ask' | 'overwrite' | 'skip';
+}
+
+export interface DeleteRequest {
+  opId: string;
+  paths: string[];
+  recycle: boolean;
+}
+
+export interface FindRequest {
+  root: string;
+  mask: string;
+  text: string;
+  recursive: boolean;
+  caseSensitive: boolean;
+}
+
+export interface FoundEntry extends Entry {
+  path: string;
+}
+
+export interface FindStartResult {
+  searchId: string;
+  error?: string;
+}
+
+export interface FindBatch {
+  searchId: string;
+  entries: FoundEntry[];
+}
+
+export interface FindDone {
+  searchId: string;
+  error?: string;
+  truncated: boolean;
+  canceled: boolean;
+}
+
+export interface TextResult {
+  content: string;
+  encoding: string;
+  size: number;
+  truncated: boolean;
+  binary: boolean;
+}
+
+export interface Bookmark {
+  id: string;
+  label: string;
+  path: string;
+}
+
+export interface SessionTab {
+  path: string;
+  sort?: Sort;
+  cursor?: number;
+}
+
+export interface Session {
+  left?: SessionTab[];
+  right?: SessionTab[];
+  activeLeft?: number;
+  activeRight?: number;
+}
+
+export interface AppConfig {
+  bookmarks: Bookmark[];
+  session?: Session;
+}
+
+// --- UI state -------------------------------------------------------------
+
+export type SortKey = 'name' | 'ext' | 'size' | 'date';
+
+export interface Sort {
+  key: SortKey;
+  dir: 1 | -1;
+}
+
+export interface TabState {
+  id: string;
+  path: string;
+  history: string[];
+  histIndex: number;
+  cursor: number;
+  cursorMem: Record<string, number>;
+  selected: string[];
+  filter: string;
+  sort: Sort;
+  entries: Entry[];
+  error: string;
+  loading: boolean;
+}
+
+export interface PanelState {
+  tabs: TabState[];
+  active: number;
+}
+
+export type Side = 'left' | 'right';
+
+export interface ViewerState {
+  path: string;
+  name: string;
+  edit: boolean;
+  virtual: boolean;
+}
+
+export interface Toast {
+  id: number;
+  text: string;
+  kind: 'info' | 'error';
+}

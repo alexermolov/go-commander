@@ -1,0 +1,281 @@
+// Package vfs provides a virtual file system layer that unifies access to
+// real directories/files and paths that traverse into archive files
+// (zip, 7z, rar, tar and friends) using a single path syntax:
+//
+//	C:\dir\archive.zip\inner\file.txt
+//
+// The path component that names an archive file switches the remainder of
+// the path into that archive. The root of an archive is denoted by a
+// trailing separator (e.g. "C:\dir\archive.zip\").
+// Nested archives are not supported.
+package vfs
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mholt/archives"
+)
+
+// Entry describes a single directory entry, real or inside an archive.
+type Entry struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Mode      string `json:"mode"`
+	ModTime   int64  `json:"modTime"` // unix millis
+	IsDir     bool   `json:"isDir"`
+	IsArchive bool   `json:"isArchive"` // enterable as a folder (real fs archives only)
+	IsSymlink bool   `json:"isSymlink"`
+	Ext       string `json:"ext"`
+}
+
+// enterableExts lists file extensions that can be opened as folders.
+// It is a superset of archives' lexical list (which lacks 7z/rar and
+// single-file compression formats) restricted to formats we can read.
+var enterableExts = []string{
+	".zip", ".jar", ".war", ".apk", ".7z", ".rar",
+	".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tbz",
+	".tar.xz", ".txz", ".tar.zst", ".tar.lz4", ".tar.lz", ".tar.sz", ".tar.s2",
+	".gz", ".bz2", ".xz", ".zst", ".lz4", ".sz", ".s2", ".lz",
+}
+
+func hasSuffixFold(s string, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+}
+
+// IsEnterableName reports whether a file with this name can be entered
+// (opened as a folder).
+func IsEnterableName(name string) bool {
+	for _, ext := range enterableExts {
+		if hasSuffixFold(name, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSep(b byte) bool { return b == '/' || b == '\\' }
+
+// Split splits a virtual path into the real on-disk path and the path inside
+// the archive. innerPath is "" when the path does not traverse into an archive
+// and "." when the path is the root of an archive.
+func Split(vpath string) (realPath, innerPath string) {
+	for start := 0; start <= len(vpath); {
+		end := start
+		for end < len(vpath) && !isSep(vpath[end]) {
+			end++
+		}
+		comp := vpath[start:end]
+		if comp != "" && IsEnterableName(comp) && end < len(vpath) {
+			// There is content after this component: the path traverses
+			// into the archive.
+			realPath = filepath.Clean(vpath[:end])
+			rest := strings.Trim(vpath[end+1:], "/\\")
+			if rest == "" {
+				return realPath, "."
+			}
+			return realPath, path.Clean(filepath.ToSlash(vpath[end+1:]))
+		}
+		if end >= len(vpath) {
+			break
+		}
+		start = end + 1
+	}
+	return vpath, ""
+}
+
+// IsVirtual reports whether the path traverses into an archive.
+func IsVirtual(vpath string) bool {
+	_, inner := Split(vpath)
+	return inner != ""
+}
+
+// FileSystemFor returns an fs.FS rooted at the given real path (a directory
+// or an archive file).
+func FileSystemFor(ctx context.Context, realPath string) (fs.FS, error) {
+	return archives.FileSystem(ctx, realPath, nil)
+}
+
+// Resolve returns the real on-disk path and the inner archive path for a
+// virtual path, plus a flag telling whether the path is fully real (the
+// archive-lookalike directory case is folded here).
+func Resolve(vpath string) (realPath, innerPath string, isReal bool) {
+	return resolveReal(vpath)
+}
+
+// resolveReal guards against real directories that merely look like archives
+// (e.g. a directory named "backup.zip").
+// It returns (realDiskPath, innerArchivePath, isReal).
+func resolveReal(vpath string) (string, string, bool) {
+	realPath, innerPath := Split(vpath)
+	if innerPath == "" {
+		return realPath, "", true
+	}
+	if st, err := os.Stat(realPath); err == nil && st.IsDir() {
+		// The "archive" component is a plain directory on disk.
+		return filepath.Join(realPath, filepath.FromSlash(innerPath)), "", true
+	}
+	return realPath, innerPath, false
+}
+
+// ListDir lists a real directory or a directory inside an archive.
+// Entries are sorted: directories first, then case-insensitive by name.
+func ListDir(ctx context.Context, vpath string) ([]Entry, error) {
+	realPath, innerPath, real := resolveReal(vpath)
+	if real {
+		return listReal(realPath)
+	}
+	fsys, err := FileSystemFor(ctx, realPath)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", realPath, err)
+	}
+	des, err := fs.ReadDir(fsys, filepath.ToSlash(innerPath))
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(des))
+	for _, de := range des {
+		info, err := de.Info()
+		if err != nil {
+			continue
+		}
+		entries = append(entries, entryFrom(nameOf(de.Name()), info, false))
+	}
+	sortEntries(entries)
+	return entries, nil
+}
+
+func listReal(dir string) ([]Entry, error) {
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(des))
+	for _, de := range des {
+		info, err := de.Info()
+		if err != nil {
+			continue
+		}
+		entries = append(entries, entryFrom(de.Name(), info, true))
+	}
+	sortEntries(entries)
+	return entries, nil
+}
+
+func nameOf(name string) string {
+	// Some archive formats store directory entries with a trailing slash.
+	return strings.TrimSuffix(name, "/")
+}
+
+// EntryFrom builds an Entry for a real on-disk file. It is used by search
+// results, which enumerate the real file system directly.
+func EntryFrom(name string, info fs.FileInfo) Entry {
+	return entryFrom(name, info, true)
+}
+
+func entryFrom(name string, info fs.FileInfo, real bool) Entry {
+	mode := info.Mode()
+	return Entry{
+		Name:      name,
+		Size:      info.Size(),
+		Mode:      mode.String(),
+		ModTime:   info.ModTime().UnixMilli(),
+		IsDir:     info.IsDir(),
+		IsArchive: real && !info.IsDir() && IsEnterableName(name),
+		IsSymlink: real && mode&os.ModeSymlink != 0,
+		Ext:       strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")),
+	}
+}
+
+func sortEntries(entries []Entry) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.IsDir != b.IsDir {
+			return a.IsDir
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
+}
+
+// OpenFile opens a real file or a file inside an archive for reading and
+// returns its FileInfo.
+func OpenFile(ctx context.Context, vpath string) (io.ReadCloser, fs.FileInfo, error) {
+	realPath, innerPath, real := resolveReal(vpath)
+	if real {
+		if innerPath == "" {
+			innerPath = ""
+		}
+		f, err := openLocalFile(realPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, nil, err
+		}
+		if info.IsDir() {
+			f.Close()
+			return nil, info, fmt.Errorf("%s: is a directory", realPath)
+		}
+		return f, info, nil
+	}
+	fsys, err := FileSystemFor(ctx, realPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", realPath, err)
+	}
+	f, err := fsys.Open(filepath.ToSlash(innerPath))
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// Stat returns an Entry describing the virtual path (real or in-archive).
+func Stat(ctx context.Context, vpath string) (Entry, error) {
+	realPath, innerPath, real := resolveReal(vpath)
+	if real {
+		info, err := os.Stat(realPath)
+		if err != nil {
+			return Entry{}, err
+		}
+		return entryFrom(filepath.Base(realPath), info, true), nil
+	}
+	fsys, err := FileSystemFor(ctx, realPath)
+	if err != nil {
+		return Entry{}, fmt.Errorf("%s: %w", realPath, err)
+	}
+	info, err := fs.Stat(fsys, filepath.ToSlash(innerPath))
+	if err != nil {
+		return Entry{}, err
+	}
+	return entryFrom(filepath.Base(innerPath), info, false), nil
+}
+
+// ModTimeOf returns the modification time of a virtual path.
+func ModTimeOf(ctx context.Context, vpath string) (time.Time, error) {
+	e, err := Stat(ctx, vpath)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(e.ModTime), nil
+}
+
+// Exists reports whether the virtual path exists (real or in-archive).
+func Exists(ctx context.Context, vpath string) bool {
+	_, err := Stat(ctx, vpath)
+	return err == nil
+}
