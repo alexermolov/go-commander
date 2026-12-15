@@ -23,6 +23,9 @@ var (
 	procTrackPopupMenuEx            = user32.NewProc("TrackPopupMenuEx")
 	procSetForegroundWindow         = user32.NewProc("SetForegroundWindow")
 	procPostMessageW                = user32.NewProc("PostMessageW")
+	procCreateWindowExW             = user32.NewProc("CreateWindowExW")
+	procDestroyWindow               = user32.NewProc("DestroyWindow")
+	procGetModuleHandleW            = kernel32.NewProc("GetModuleHandleW")
 	procSHCreateItemFromParsingName = shell32.NewProc("SHCreateItemFromParsingName")
 )
 
@@ -32,7 +35,35 @@ const (
 	tpmRIGHTBUTTON = 0x0002
 	cmfNORMAL      = 0x00000000
 	swShownormal   = 1
+	wsPopup        = 0x80000000
 )
+
+// createOwnerWindow creates a hidden "STATIC" window owned by the calling
+// thread. Wails runs bound methods on a worker goroutine, so the visible app
+// window belongs to a different thread; TrackPopupMenuEx requires an owner
+// window on the calling thread or the menu is never shown.
+func createOwnerWindow() uintptr {
+	className, err := windows.UTF16PtrFromString("STATIC")
+	if err != nil {
+		return 0
+	}
+	windowName, err := windows.UTF16PtrFromString("")
+	if err != nil {
+		return 0
+	}
+	hInstance, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(className)),
+		uintptr(unsafe.Pointer(windowName)),
+		wsPopup,
+		0, 0, 0, 0,
+		0, 0,
+		hInstance,
+		0,
+	)
+	return hwnd
+}
 
 var (
 	iidIShellItem   = windows.GUID{Data1: 0x43826d1e, Data2: 0xe718, Data3: 0x42ee, Data4: [8]byte{0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe}}
@@ -193,14 +224,15 @@ func ShowShellContextMenu(path string, x, y int) error {
 	cm := (*iContextMenu)(rawCM)
 	defer cm.release()
 
-	// Owner window - our app should be the foreground window.
-	hwnd, _, _ := procGetForegroundWindow.Call()
+	// The visible app window belongs to the Wails UI thread; use it only to map
+	// the WebView client coordinates into screen coordinates.
+	appWnd, _, _ := procGetForegroundWindow.Call()
 
 	// Determine screen coordinates.
 	var ptX, ptY int32
-	if x >= 0 && y >= 0 && hwnd != 0 {
+	if x >= 0 && y >= 0 && appWnd != 0 {
 		pt := winPoint{X: int32(x), Y: int32(y)}
-		ret, _, _ := procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+		ret, _, _ := procClientToScreen.Call(appWnd, uintptr(unsafe.Pointer(&pt)))
 		if ret != 0 {
 			ptX = pt.X
 			ptY = pt.Y
@@ -220,6 +252,16 @@ func ShowShellContextMenu(path string, x, y int) error {
 		}
 	}
 
+	// The menu owner must live on the calling thread, so create a hidden owner
+	// window here (we are locked to this OS thread). Fall back to the app window
+	// only if that fails.
+	owner := createOwnerWindow()
+	if owner != 0 {
+		defer procDestroyWindow.Call(owner)
+	} else {
+		owner = appWnd
+	}
+
 	hmenu, _, _ := procCreatePopupMenu.Call()
 	if hmenu == 0 {
 		return errors.New("failed to create popup menu")
@@ -231,8 +273,8 @@ func ShowShellContextMenu(path string, x, y int) error {
 		return err
 	}
 
-	if hwnd != 0 {
-		procSetForegroundWindow.Call(hwnd)
+	if owner != 0 {
+		procSetForegroundWindow.Call(owner)
 	}
 
 	cmd, _, _ := procTrackPopupMenuEx.Call(
@@ -240,17 +282,22 @@ func ShowShellContextMenu(path string, x, y int) error {
 		uintptr(tpmRETURNCMD|tpmLEFTALIGN|tpmRIGHTBUTTON),
 		uintptr(ptX),
 		uintptr(ptY),
-		hwnd,
+		owner,
 		0,
 	)
 
-	if hwnd != 0 {
-		procPostMessageW.Call(hwnd, 0, 0, 0)
+	if owner != 0 {
+		procPostMessageW.Call(owner, 0, 0, 0)
 	}
 
 	if cmd == 0 {
 		return nil // user dismissed the menu
 	}
 
-	return cm.invokeCommand(hwnd, uint32(cmd)-idCmdFirst)
+	// Parent any UI shown by the chosen command to the visible app window.
+	invokeOwner := appWnd
+	if invokeOwner == 0 {
+		invokeOwner = owner
+	}
+	return cm.invokeCommand(invokeOwner, uint32(cmd)-idCmdFirst)
 }
