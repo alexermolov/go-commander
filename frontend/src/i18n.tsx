@@ -72,6 +72,7 @@ const ruStrings = {
   'cmd.sortDate': 'Сортировать по дате',
   'cmd.showBookmarks': 'Показать закладки',
   'cmd.addBookmark': 'Добавить текущую папку в закладки',
+  'cmd.contextMenu': 'Контекстное меню Windows',
   'cmd.langRu': 'Язык: Русский',
   'cmd.langEn': 'Язык: English',
 
@@ -113,6 +114,7 @@ const ruStrings = {
   'hotkey.delete': 'Удалить',
   'hotkey.bookmarks': 'Закладки',
   'hotkey.tab': 'Вкладка',
+  'hotkey.contextMenu': 'Меню',
   'hotkey.note': 'Enter — открыть · Backspace — вверх · Insert — выделить',
 
   'panel.closeTab': 'Закрыть вкладку',
@@ -249,6 +251,7 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.sortDate': 'Sort by date',
   'cmd.showBookmarks': 'Show bookmarks',
   'cmd.addBookmark': 'Add current folder to bookmarks',
+  'cmd.contextMenu': 'Windows context menu',
   'cmd.langRu': 'Language: Russian',
   'cmd.langEn': 'Language: English',
 
@@ -290,6 +293,7 @@ const enStrings: Record<MessageKey, string> = {
   'hotkey.delete': 'Delete',
   'hotkey.bookmarks': 'Bookmarks',
   'hotkey.tab': 'Tab',
+  'hotkey.contextMenu': 'Menu',
   'hotkey.note': 'Enter — open · Backspace — up · Insert — select',
 
   'panel.closeTab': 'Close tab',

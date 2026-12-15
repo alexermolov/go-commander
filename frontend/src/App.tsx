@@ -23,6 +23,7 @@ import {
   FolderPlus,
   HardDrive,
   Languages,
+  Menu,
   Pencil,
   Plus,
   RefreshCw,
@@ -146,6 +147,22 @@ function rowsFor(panel: PanelState | undefined): Row[] {
 
 function activeTabOf(panel: PanelState | undefined): TabState | undefined {
   return panel?.tabs[panel.active];
+}
+
+// cursorRowClientPoint returns the physical-pixel client coordinates of the
+// active row, used to anchor the native context menu when invoked by keyboard.
+function cursorRowClientPoint(side: Side, cursor: number): { x: number; y: number } {
+  const dpr = window.devicePixelRatio || 1;
+  const panelEl = document.querySelector(`.panel[data-side="${side}"]`);
+  const rowEl = panelEl?.querySelector<HTMLElement>(`[data-row-index="${cursor}"]`);
+  if (rowEl) {
+    const r = rowEl.getBoundingClientRect();
+    return {
+      x: Math.round((r.left + 24) * dpr),
+      y: Math.round((r.top + r.height / 2) * dpr),
+    };
+  }
+  return { x: -1, y: -1 };
 }
 
 type Dialog =
@@ -541,6 +558,50 @@ export default function App() {
     [addToast, cursorEntry, t],
   );
 
+  // invokeContextMenu opens the native system context menu at client
+  // coordinates (physical pixels) for the given path.
+  const invokeContextMenu = useCallback(
+    async (path: string, x: number, y: number) => {
+      if (!isWails()) {
+        return;
+      }
+      const err = await api.contextMenu(path, x, y);
+      if (err) {
+        addToast(err, 'error');
+      }
+    },
+    [addToast],
+  );
+
+  // openRowContextMenu handles a right-click on a file row.
+  const openRowContextMenu = useCallback(
+    (s: Side, row: Row, e: React.MouseEvent) => {
+      const entry = row.entry;
+      const t = activeTabOf(panels[s]);
+      if (!entry || !t) {
+        return;
+      }
+      const path = joinPath(t.path, entry.name);
+      const dpr = window.devicePixelRatio || 1;
+      void invokeContextMenu(
+        path,
+        Math.round(e.clientX * dpr),
+        Math.round(e.clientY * dpr),
+      );
+    },
+    [invokeContextMenu, panels],
+  );
+
+  // openCursorContextMenu opens the context menu for the focused row (keyboard).
+  const openCursorContextMenu = useCallback(() => {
+    const cur = cursorEntry();
+    if (!cur) {
+      return;
+    }
+    const point = cursorRowClientPoint(side, tab.cursor);
+    void invokeContextMenu(cur.path, point.x, point.y);
+  }, [cursorEntry, invokeContextMenu, side, tab.cursor]);
+
   const startCopyMove = useCallback(
     (op: 'copy' | 'move', cursorOnly: boolean) => {
       let sources: string[];
@@ -823,6 +884,12 @@ export default function App() {
       setFinderOpen(true);
       return;
     }
+    // Shift+F10 and the dedicated Menu key open the native context menu.
+    if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+      e.preventDefault();
+      openCursorContextMenu();
+      return;
+    }
 
     switch (e.key) {
       case 'ArrowDown':
@@ -999,6 +1066,7 @@ export default function App() {
         onCursor={(index) => setCursor(s, index)}
         onActivateRow={(row) => activateRow(s, row)}
         onToggleSelect={(name) => toggleSelect(s, name)}
+        onContextMenuRow={(row, e) => openRowContextMenu(s, row, e)}
         onSort={(key) => sortBy(s, key)}
         onFilter={(value) => setFilter(s, value)}
         onNewTab={() => newTab(s)}
@@ -1187,6 +1255,14 @@ export default function App() {
       action: startDelete,
     },
     {
+      id: 'context-menu',
+      group: t('palette.group.view'),
+      label: t('cmd.contextMenu'),
+      shortcut: 'Shift+F10',
+      icon: <Menu size={14} />,
+      action: openCursorContextMenu,
+    },
+    {
       id: 'select-all',
       group: t('palette.group.files'),
       label: t('cmd.selectAll'),
@@ -1289,6 +1365,9 @@ export default function App() {
         </span>
         <span>
           <kbd>F8</kbd> {t('hotkey.delete')}
+        </span>
+        <span>
+          <kbd>Shift+F10</kbd> {t('hotkey.contextMenu')}
         </span>
         <span>
           <kbd>Ctrl+D</kbd> {t('hotkey.bookmarks')}

@@ -53,6 +53,8 @@ export const api = {
   drives: () => bindings().FS.Drives() as Promise<Drive[]>,
   homeDir: () => bindings().FS.HomeDir() as Promise<string>,
   openWith: (path: string) => bindings().FS.OpenWith(path) as Promise<string>,
+  contextMenu: (path: string, x: number, y: number) =>
+    bindings().FS.ContextMenu(path, x, y) as Promise<string>,
   exists: (path: string) => bindings().FS.Exists(path) as Promise<boolean>,
   findStart: (req: FindRequest) =>
     bindings().FS.FindStart(req) as Promise<FindStartResult>,

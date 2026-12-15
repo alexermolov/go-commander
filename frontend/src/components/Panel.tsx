@@ -19,6 +19,7 @@ interface Props {
   onCursor: (index: number) => void;
   onActivateRow: (row: Row) => void;
   onToggleSelect: (name: string) => void;
+  onContextMenuRow: (row: Row, e: React.MouseEvent) => void;
   onSort: (key: SortKey) => void;
   onFilter: (value: string) => void;
   onNewTab: () => void;
@@ -42,6 +43,7 @@ export default function Panel({
   onCursor,
   onActivateRow,
   onToggleSelect,
+  onContextMenuRow,
   onSort,
   onFilter,
   onNewTab,
@@ -217,6 +219,7 @@ export default function Panel({
           onActivate={onActivateRow}
           onToggleSelect={onToggleSelect}
           onSort={onSort}
+          onContextMenu={onContextMenuRow}
         />
       </div>
 

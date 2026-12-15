@@ -32,6 +32,7 @@ interface Props {
   onActivate: (row: Row) => void;
   onToggleSelect: (name: string) => void;
   onSort: (key: SortKey) => void;
+  onContextMenu?: (row: Row, e: React.MouseEvent) => void;
 }
 
 const CODE_EXTS = new Set([
@@ -95,6 +96,7 @@ export default function FileTable({
   onActivate,
   onToggleSelect,
   onSort,
+  onContextMenu,
 }: Props) {
   const { t } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -152,6 +154,14 @@ export default function FileTable({
                 if (e.ctrlKey && entry) {
                   onToggleSelect(entry.name);
                 }
+              }}
+              onContextMenu={(e) => {
+                if (!entry) {
+                  return;
+                }
+                e.preventDefault();
+                onCursor(index);
+                onContextMenu?.(row, e);
               }}
               onDoubleClick={() => onActivate(row)}
             >
