@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   File as FileIcon,
   FileArchive,
@@ -85,6 +85,55 @@ function SortMarker({ active, dir }: { active: boolean; dir: 1 | -1 }) {
   return <span className="sort-marker">{dir === 1 ? '↑' : '↓'}</span>;
 }
 
+type ColKey = SortKey | 'attrs';
+
+interface ColumnDef {
+  key: ColKey;
+  cls: string;
+  labelKey: 'file.colName' | 'file.colExt' | 'file.colSize' | 'file.colDate' | 'file.colAttrs';
+  defaultWidth: number;
+  minWidth: number;
+  sortKey?: SortKey;
+}
+
+const COLUMNS: ColumnDef[] = [
+  { key: 'name', cls: 'col-name', labelKey: 'file.colName', defaultWidth: 260, minWidth: 80, sortKey: 'name' },
+  { key: 'ext', cls: 'col-ext', labelKey: 'file.colExt', defaultWidth: 64, minWidth: 40, sortKey: 'ext' },
+  { key: 'size', cls: 'col-size', labelKey: 'file.colSize', defaultWidth: 92, minWidth: 56, sortKey: 'size' },
+  { key: 'date', cls: 'col-date', labelKey: 'file.colDate', defaultWidth: 132, minWidth: 90, sortKey: 'date' },
+  { key: 'attrs', cls: 'col-attr', labelKey: 'file.colAttrs', defaultWidth: 100, minWidth: 56 },
+];
+
+const DEFAULT_WIDTHS: Record<ColKey, number> = {
+  name: 260,
+  ext: 64,
+  size: 92,
+  date: 132,
+  attrs: 100,
+};
+
+const WIDTHS_STORAGE_KEY = 'commander.columnWidths';
+
+function loadWidths(): { widths: Record<ColKey, number>; stored: boolean } {
+  try {
+    const raw = localStorage.getItem(WIDTHS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<ColKey, number>>;
+      const next = { ...DEFAULT_WIDTHS };
+      (Object.keys(DEFAULT_WIDTHS) as ColKey[]).forEach((key) => {
+        const value = parsed[key];
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+          next[key] = value;
+        }
+      });
+      return { widths: next, stored: true };
+    }
+  } catch {
+    // Ignore corrupted storage and fall back to defaults.
+  }
+  return { widths: { ...DEFAULT_WIDTHS }, stored: false };
+}
+
 export default function FileTable({
   rows,
   cursor,
@@ -100,6 +149,61 @@ export default function FileTable({
 }: Props) {
   const { t } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const storedRef = useRef(false);
+  const [widths, setWidths] = useState<Record<ColKey, number>>(() => {
+    const { widths: initial, stored } = loadWidths();
+    storedRef.current = stored;
+    return initial;
+  });
+
+  // On first run, stretch the name column so the table fills the panel.
+  useEffect(() => {
+    if (storedRef.current) {
+      return;
+    }
+    const el = tableRef.current;
+    if (!el) {
+      return;
+    }
+    const available = el.clientWidth - 16;
+    const rest = COLUMNS.filter((c) => c.key !== 'name').reduce((acc, c) => acc + widths[c.key], 0);
+    if (available > 0) {
+      setWidths((prev) => ({ ...prev, name: Math.max(160, available - rest) }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WIDTHS_STORAGE_KEY, JSON.stringify(widths));
+    } catch {
+      // Storage may be unavailable; resizing still works for the session.
+    }
+  }, [widths]);
+
+  const startResize = (e: React.MouseEvent, key: ColKey) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const def = COLUMNS.find((c) => c.key === key);
+    const minWidth = def?.minWidth ?? 40;
+    const startX = e.clientX;
+    const startWidth = widths[key];
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(minWidth, Math.round(startWidth + ev.clientX - startX));
+      setWidths((prev) => (prev[key] === next ? prev : { ...prev, [key]: next }));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.classList.remove('col-resizing');
+    };
+
+    document.body.classList.add('col-resizing');
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -110,29 +214,37 @@ export default function FileTable({
     el?.scrollIntoView({ block: 'nearest' });
   }, [cursor, rows.length]);
 
-  const head = (key: SortKey, label: string, cls: string) => {
-    const active = sort.key === key;
-    return (
-      <span
-        className={`col ${cls}${active ? ' sorted' : ''}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSort(key);
-        }}
-      >
-        {label} <SortMarker active={active} dir={sort.dir} />
-      </span>
-    );
-  };
-
   return (
-    <div className="file-table">
+    <div className="file-table" ref={tableRef}>
       <div className="file-head">
-        {head('name', t('file.colName'), 'col-name')}
-        {head('ext', t('file.colExt'), 'col-ext')}
-        {head('size', t('file.colSize'), 'col-size')}
-        {head('date', t('file.colDate'), 'col-date')}
-        <span className="col col-attr">{t('file.colAttrs')}</span>
+        {COLUMNS.map((col) => {
+          const active = col.sortKey != null && sort.key === col.sortKey;
+          return (
+            <span
+              key={col.key}
+              className={`col ${col.cls}${active ? ' sorted' : ''}`}
+              style={{ width: widths[col.key] }}
+              onClick={
+                col.sortKey
+                  ? (e) => {
+                      e.stopPropagation();
+                      onSort(col.sortKey!);
+                    }
+                  : undefined
+              }
+            >
+              {t(col.labelKey)}
+              {col.sortKey ? <> <SortMarker active={active} dir={sort.dir} /></> : null}
+              <span
+                className="col-resizer"
+                onMouseDown={(e) => startResize(e, col.key)}
+                onClick={(e) => e.stopPropagation()}
+                role="separator"
+                aria-orientation="vertical"
+              />
+            </span>
+          );
+        })}
       </div>
       <div className="file-body" ref={bodyRef}>
         {error ? <div className="file-error">{error}</div> : null}
@@ -165,18 +277,22 @@ export default function FileTable({
               }}
               onDoubleClick={() => onActivate(row)}
             >
-              <span className="col col-name">
+              <span className="col col-name" style={{ width: widths.name }}>
                 {row.parent ? <FolderUp size={15} className="icon icon-up" /> : <FileGlyph entry={entry!} />}
                 <span className="name-text">{row.parent ? '..' : entry!.name}</span>
               </span>
-              <span className="col col-ext">
+              <span className="col col-ext" style={{ width: widths.ext }}>
                 {row.parent || entry!.isDir ? '' : entry!.ext}
               </span>
-              <span className="col col-size">
+              <span className="col col-size" style={{ width: widths.size }}>
                 {row.parent ? '' : entry!.isDir ? t('file.dirPlaceholder') : formatSize(entry!.size)}
               </span>
-              <span className="col col-date">{row.parent ? '' : formatDate(entry!.modTime)}</span>
-              <span className="col col-attr">{row.parent ? '' : entry!.mode.slice(0, 10)}</span>
+              <span className="col col-date" style={{ width: widths.date }}>
+                {row.parent ? '' : formatDate(entry!.modTime)}
+              </span>
+              <span className="col col-attr" style={{ width: widths.attrs }}>
+                {row.parent ? '' : entry!.mode.slice(0, 10)}
+              </span>
             </div>
           );
         })}
