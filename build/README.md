@@ -34,6 +34,8 @@ build with `wails build`.
   as well as the application itself (right click the exe -> properties -> details)
 - `wails.exe.manifest` - The main application manifest file.
 - `sign.ps1` - Authenticode signing helper used by the installer and by CI (see below).
+- `new-codesign-cert.ps1` - generates a throwaway self-signed code signing
+  certificate and writes ready-to-use secret values into `%TEMP%` (see below).
 
 ## Code signing (Windows)
 
@@ -63,6 +65,30 @@ Settings → Secrets and variables → Actions:
   `[Convert]::ToBase64String([IO.File]::ReadAllBytes('codesign.pfx'))`
 - `WINDOWS_CODESIGN_PASSWORD` — the `.pfx` password
 
+### Self-signed certificate
+
+For a personal project without a CA certificate, `new-codesign-cert.ps1`
+generates a throwaway self-signed code signing certificate and writes both
+secret values to `%TEMP%\go-commander-codesign-secret.txt`:
+
+```powershell
+.\build\windows\new-codesign-cert.ps1
+Get-Content (Join-Path $env:TEMP 'go-commander-codesign-secret.txt')
+```
+
+Such a certificate produces a real Authenticode signature with a verified
+timestamp, but Windows still shows an unknown publisher, because the root is
+not trusted by anyone else. Only an OV/EV certificate or a cloud signing
+service (for example Azure Trusted Signing) removes that warning.
+
+To keep a `.pfx` for local signing, decode it from the secret value:
+
+```powershell
+$base64 = (Get-Content (Join-Path $env:TEMP 'go-commander-codesign-secret.txt') |
+    Where-Object { $_ -like 'WINDOWS_CODESIGN_PFX_BASE64=*' }) -replace '^WINDOWS_CODESIGN_PFX_BASE64=', ''
+[IO.File]::WriteAllBytes('C:\certs\codesign.pfx', [Convert]::FromBase64String($base64))
+```
+
 Local build with signing:
 
 ```powershell
@@ -77,8 +103,11 @@ makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" project.nsi
 Pop-Location
 ```
 
-Verify the result with `Get-AuthenticodeSignature build\bin\go-commander.exe`
-(`Status` must be `Valid`) or `signtool verify /pa /v <file>`.
+Verify the result with `signtool verify /pa /v <file>`; for a self-signed
+certificate `signtool` reports an untrusted root and
+`Get-AuthenticodeSignature` returns `UnknownError`, which still means the file
+was signed (check `SignerCertificate`). With a CA certificate the status must
+be `Valid`.
 
 Note that signing changes the binary, so sign before the installer is packed;
 otherwise the installed application keeps an unsigned (or broken) signature.

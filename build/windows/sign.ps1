@@ -84,6 +84,8 @@ if (-not $signtool) {
     throw 'signtool.exe was not found. Install the Windows SDK (Windows Kits 10).'
 }
 
+Write-Host "Using signtool: $signtool"
+
 $signArgs = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/tr', $TimestampUrl)
 $tempPfx = $null
 

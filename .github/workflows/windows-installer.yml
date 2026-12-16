@@ -127,10 +127,16 @@ jobs:
           )
           foreach ($file in $files) {
             $signature = Get-AuthenticodeSignature -FilePath $file
-            if ($signature.Status -ne "Valid") {
+            if (-not $signature.SignerCertificate) {
+              throw "File is not signed: $file"
+            }
+            # A self-signed certificate reports an untrusted root on the runner,
+            # which is expected and still proves the file was signed.
+            $untrustedRoot = $signature.Status -eq "UnknownError" -and $signature.StatusMessage -match "root"
+            if ($signature.Status -ne "Valid" -and -not $untrustedRoot) {
               throw "Invalid signature on ${file}: $($signature.Status) $($signature.StatusMessage)"
             }
-            Write-Host "$file -> $($signature.SignerCertificate.Subject)"
+            Write-Host "$file -> $($signature.Status) | $($signature.SignerCertificate.Subject)"
           }
 
       - name: Name release artifacts
