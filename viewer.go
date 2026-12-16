@@ -43,8 +43,10 @@ func (s *Viewer) Read(req ReadRequest) (textview.Result, error) {
 	}
 	defer rc.Close()
 
-	br := bufio.NewReaderSize(rc, 512)
-	probe, _ := br.Peek(512)
+	// The probe must be large enough for SVG detection, which scans up to
+	// 1024 bytes past a possible XML prologue.
+	br := bufio.NewReaderSize(rc, 1024)
+	probe, _ := br.Peek(1024)
 	if mime, ok := textview.SniffImage(probe); ok {
 		return readImage(br, info, mime)
 	}

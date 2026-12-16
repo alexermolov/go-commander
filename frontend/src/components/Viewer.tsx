@@ -286,7 +286,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   const isMarkdown = MARKDOWN_EXT.test(state.name);
   const [mdPreview, setMdPreview] = useState(isMarkdown);
   const isImage = meta?.kind === 'image';
-  const showPreview = isMarkdown && !edit && mdPreview && !isImage;
+  const showPreview = isMarkdown && !edit && mdPreview && !isImage && !meta?.binary;
 
   const editable = edit && !state.virtual && !meta?.binary && !isImage;
 
@@ -675,7 +675,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           )
         ) : showPreview && meta ? (
           <div className="viewer-editor">
-            <MarkdownView content={meta.content} />
+            <MarkdownView content={meta.content} path={state.path} />
           </div>
         ) : (
           <div className="viewer-editor" ref={mountRef} />

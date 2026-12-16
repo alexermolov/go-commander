@@ -991,6 +991,24 @@ kbd {
 
 .viewer-markdown img {
   max-width: 100%;
+  height: auto;
+}
+
+.md-image-missing {
+  display: inline-block;
+  color: var(--text-dim);
+  font-style: italic;
+  font-size: 0.9em;
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.md-image-loading {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
 }
 
 .viewer-markdown hr {
