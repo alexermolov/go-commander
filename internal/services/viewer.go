@@ -1,8 +1,7 @@
-package main
+package services
 
 import (
 	"bufio"
-	"context"
 	"encoding/base64"
 	"io"
 	"io/fs"
@@ -15,16 +14,7 @@ import (
 
 // Viewer is the bound service backing the built-in file viewer/editor.
 type Viewer struct {
-	ctx context.Context
-}
-
-func (s *Viewer) startup(ctx context.Context) { s.ctx = ctx }
-
-func (s *Viewer) context() context.Context {
-	if s.ctx != nil {
-		return s.ctx
-	}
-	return context.Background()
+	service
 }
 
 // ReadRequest describes a viewer read request.

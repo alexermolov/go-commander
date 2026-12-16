@@ -1,4 +1,4 @@
-package main
+package services
 
 import (
 	"context"
@@ -6,13 +6,12 @@ import (
 	"sync"
 
 	"go-commander/internal/fsops"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // Ops is the bound service running file operations.
 type Ops struct {
-	ctx context.Context
+	service
+
 	mgr *fsops.Manager
 
 	mu      sync.Mutex
@@ -23,14 +22,10 @@ type Ops struct {
 func NewOps() *Ops {
 	o := &Ops{pending: make(map[string]chan string)}
 	o.mgr = fsops.NewManager(func(p fsops.Progress) {
-		if o.ctx != nil {
-			runtime.EventsEmit(o.ctx, "op:progress", p)
-		}
+		o.emit("op:progress", p)
 	})
 	return o
 }
-
-func (s *Ops) startup(ctx context.Context) { s.ctx = ctx }
 
 // RunRequest describes a copy or move request.
 type RunRequest struct {
@@ -128,7 +123,7 @@ func (s *Ops) promptDeleteError(ctx context.Context, opID, path string, err erro
 		delete(s.pending, opID)
 		s.mu.Unlock()
 	}()
-	runtime.EventsEmit(s.ctx, "op:deleteError", DeleteErrorEvent{
+	s.emit("op:deleteError", DeleteErrorEvent{
 		OpID:  opID,
 		Path:  path,
 		Error: err.Error(),

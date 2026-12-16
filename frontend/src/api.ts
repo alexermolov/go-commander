@@ -33,7 +33,7 @@ interface Runtime {
 declare global {
   interface Window {
     go?: {
-      main: {
+      services: {
         FS: Record<string, AnyFn>;
         Ops: Record<string, AnyFn>;
         Viewer: Record<string, AnyFn>;
@@ -45,13 +45,13 @@ declare global {
   }
 }
 
-export const isWails = (): boolean => Boolean(window.go?.main);
+export const isWails = (): boolean => Boolean(window.go?.services);
 
-function bindings(): NonNullable<Window['go']>['main'] {
-  if (!window.go?.main) {
+function bindings(): NonNullable<Window['go']>['services'] {
+  if (!window.go?.services) {
     throw new Error('Wails bindings are unavailable (run via "wails dev" or the built app)');
   }
-  return window.go.main;
+  return window.go.services;
 }
 
 export const api = {

@@ -1,7 +1,6 @@
-package main
+package services
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,10 +8,8 @@ import (
 
 // ConfigService persists bookmarks and the last session.
 type ConfigService struct {
-	ctx context.Context
+	service
 }
-
-func (s *ConfigService) startup(ctx context.Context) { s.ctx = ctx }
 
 // Bookmark is a quick navigation entry (Ctrl+D hotlist).
 type Bookmark struct {
