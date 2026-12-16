@@ -66,9 +66,13 @@ ManifestDPIAware true
 
 !insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
 
-## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
-#!uninstfinalize 'signtool --file "%1"'
-#!finalize 'signtool --file "%1"'
+## Sign the installer and the uninstaller with Authenticode.
+## The path to the freshly written binary is provided in %1; sign.ps1 skips signing
+## (exit code 0) when no certificate is configured, and fails otherwise. The "= 0"
+## comparison makes makensis abort when signing fails.
+!define CODESIGN_SCRIPT "${__FILEDIR__}..\..\sign.ps1"
+!uninstfinalize 'powershell -NoProfile -ExecutionPolicy Bypass -File "${CODESIGN_SCRIPT}" "%1"' = 0
+!finalize 'powershell -NoProfile -ExecutionPolicy Bypass -File "${CODESIGN_SCRIPT}" "%1"' = 0
 
 Name "${INFO_PRODUCTNAME}"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.

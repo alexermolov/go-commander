@@ -9,5 +9,12 @@
   "author": {
     "name": "Ермолов Алексей Геннадьевич",
     "email": "agermolov@mts.ru"
+  },
+  "info": {
+    "companyName": "Aleksei Ermolov",
+    "productName": "Go Commander",
+    "productVersion": "0.3.0",
+    "copyright": "Copyright © 2026 Aleksei Ermolov",
+    "comments": "Two-pane file manager built with Wails"
   }
 }

@@ -1,9 +1,19 @@
 # Go Commander
 
+[![Windows installer](https://github.com/alexermolov/go-commander/actions/workflows/windows-installer.yml/badge.svg)](https://github.com/alexermolov/go-commander/actions/workflows/windows-installer.yml)
+[![Latest release](https://img.shields.io/github/v/release/alexermolov/go-commander)](https://github.com/alexermolov/go-commander/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Современный двухпанельный файловый менеджер в духе Total Commander, написанный
 на Go (Wails v2) и React. Классический интерфейс с двумя панелями, но с
 вкладками, закладками быстрой навигации и встроенным просмотрщиком с
 мультикурсорами.
+
+## Установка
+
+Скачайте `go-commander-<версия>-windows-amd64-setup.exe` со страницы
+[releases](https://github.com/alexermolov/go-commander/releases) и запустите
+установщик. Портативный вариант — `go-commander.exe` из того же релиза.
 
 ## Возможности
 
@@ -111,3 +121,12 @@ wails build    # production-сборка в build/bin/go-commander.exe
 ```sh
 go test ./internal/...
 ```
+
+CI (`.github/workflows/windows-installer.yml`) собирает `.exe` и NSIS-инсталлятор,
+прогоняет `go vet ./internal/...` и тесты, а на тегах `v*` публикует релиз.
+Установщик и приложение подписываются Authenticode, если в репозитории заданы
+секреты сертификата — подробности в [build/README.md](build/README.md).
+
+## Лицензия
+
+Проект распространяется под лицензией MIT — см. [LICENSE](LICENSE).

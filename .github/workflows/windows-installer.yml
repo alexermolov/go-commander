@@ -21,6 +21,11 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Authenticode signing is optional: without these secrets the build still
+      # succeeds and produces unsigned binaries. See build/README.md.
+      CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+      CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +41,12 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+
+      - name: Vet and test backend
+        shell: pwsh
+        run: |
+          go vet ./internal/...
+          go test ./internal/...
 
       - name: Install Wails CLI
         shell: pwsh
@@ -77,15 +88,49 @@ jobs:
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           Write-Host "Installer version: $version"
 
-      - name: Build installer
+      - name: Build application and installer
         shell: pwsh
         run: |
+          # Also generates build/windows/installer/wails_tools.nsh, which the
+          # repack step below reuses.
           wails build -clean -nsis -platform windows/amd64
           if (-not (Test-Path "build/bin/go-commander.exe")) {
             throw "Application binary was not produced"
           }
+
+      - name: Sign application binary
+        if: env.CODESIGN_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File build/windows/sign.ps1 build/bin/go-commander.exe
+
+      - name: Build installer with the signed binary
+        shell: pwsh
+        run: |
+          # The installer embeds the application binary, so it has to be packed
+          # after signing. project.nsi signs the installer and the uninstaller
+          # through its !finalize / !uninstfinalize hooks.
+          Push-Location build\windows\installer
+          makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" project.nsi
+          Pop-Location
           if (-not (Test-Path "build/bin/go-commander-amd64-installer.exe")) {
             throw "NSIS installer was not produced"
+          }
+
+      - name: Verify signatures
+        if: env.CODESIGN_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $files = @(
+            "build/bin/go-commander.exe",
+            "build/bin/go-commander-amd64-installer.exe"
+          )
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -FilePath $file
+            if ($signature.Status -ne "Valid") {
+              throw "Invalid signature on ${file}: $($signature.Status) $($signature.StatusMessage)"
+            }
+            Write-Host "$file -> $($signature.SignerCertificate.Subject)"
           }
 
       - name: Name release artifacts
