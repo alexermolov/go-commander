@@ -101,3 +101,18 @@ func (s *Ops) Mkdir(path string) OpResult {
 func (s *Ops) Rename(oldPath, newPath string) OpResult {
 	return resultFromErr(s.mgr.Rename(oldPath, newPath))
 }
+
+// RenamePair maps an existing path to its new name.
+type RenamePair struct {
+	Old string `json:"old"`
+	New string `json:"new"`
+}
+
+// RenameBatch renames several paths as a single validated operation.
+func (s *Ops) RenameBatch(pairs []RenamePair) OpResult {
+	ps := make([]fsops.RenamePair, 0, len(pairs))
+	for _, p := range pairs {
+		ps = append(ps, fsops.RenamePair{Old: p.Old, New: p.New})
+	}
+	return resultFromErr(s.mgr.RenameBatch(ps))
+}

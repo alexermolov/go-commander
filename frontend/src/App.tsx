@@ -4,7 +4,8 @@ import { useI18n } from './i18n';
 import Panel from './components/Panel';
 import Viewer from './components/Viewer';
 import Finder from './components/Finder';
-import { CopyMoveDialog, DeleteDialog, PromptDialog } from './components/dialogs';
+import { BulkRenameDialog, CopyMoveDialog, DeleteDialog, PromptDialog } from './components/dialogs';
+import type { BulkRenameEntry } from './components/dialogs';
 import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
 import { CommandPalette } from './components/CommandPalette';
 import type { Command as PaletteCommand } from './components/CommandPalette';
@@ -170,6 +171,7 @@ type Dialog =
   | { kind: 'mkdir'; base: string }
   | { kind: 'newfile'; base: string }
   | { kind: 'rename'; base: string; source: string }
+  | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
   | { kind: 'delete'; targets: string[]; names: string[] };
 
 // --------------------------------------------------------------------- app
@@ -670,6 +672,18 @@ export default function App() {
     setDialog({ kind: 'rename', base: cur.name, source: cur.path });
   }, [addToast, cursorEntry, t]);
 
+  const startBulkRename = useCallback(() => {
+    const paths = selectedPaths();
+    if (paths.length === 0) {
+      return;
+    }
+    if (paths.some((p) => isVirtualPath(p))) {
+      addToast(t('toast.cannotRenameInArchive'), 'error');
+      return;
+    }
+    setDialog({ kind: 'bulkrename', entries: paths.map((p) => ({ name: baseName(p), path: p })) });
+  }, [addToast, selectedPaths, t]);
+
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
       mutate(s, (t) => ({
@@ -961,7 +975,11 @@ export default function App() {
       case 'F6':
         e.preventDefault();
         if (e.shiftKey) {
-          startRename();
+          if (tab.selected.length >= 2) {
+            startBulkRename();
+          } else {
+            startRename();
+          }
         } else {
           startCopyMove('move', false);
         }
@@ -1247,6 +1265,13 @@ export default function App() {
       action: startRename,
     },
     {
+      id: 'bulk-rename',
+      group: t('palette.group.files'),
+      label: t('cmd.bulkRename'),
+      icon: <Pencil size={14} />,
+      action: startBulkRename,
+    },
+    {
       id: 'delete',
       group: t('palette.group.files'),
       label: t('cmd.delete'),
@@ -1443,6 +1468,15 @@ export default function App() {
           submitLabel={t('common.rename')}
           onSubmit={(v) => void onRenameSubmit(v)}
           onClose={() => setDialog(null)}
+        />
+      ) : null}
+
+      {dialog?.kind === 'bulkrename' ? (
+        <BulkRenameDialog
+          entries={dialog.entries}
+          onClose={() => setDialog(null)}
+          onDone={() => refresh(side)}
+          onToast={addToast}
         />
       ) : null}
 

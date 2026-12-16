@@ -67,6 +67,11 @@ export interface DeleteRequest {
   recycle: boolean;
 }
 
+export interface RenamePair {
+  old: string;
+  new: string;
+}
+
 export interface FindRequest {
   root: string;
   mask: string;

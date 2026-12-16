@@ -225,6 +225,67 @@ func TestRename(t *testing.T) {
 	}
 }
 
+func TestRenameBatchSwap(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	b := filepath.Join(root, "b.txt")
+	writeFile(t, a, "A")
+	writeFile(t, b, "B")
+
+	m, _ := newManager(t)
+	if err := m.RenameBatch([]RenamePair{{Old: a, New: b}, {Old: b, New: a}}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(a); string(data) != "B" {
+		t.Errorf("a = %q, want B", data)
+	}
+	if data, _ := os.ReadFile(b); string(data) != "A" {
+		t.Errorf("b = %q, want A", data)
+	}
+}
+
+func TestRenameBatchTargetConflict(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	existing := filepath.Join(root, "taken.txt")
+	writeFile(t, a, "A")
+	writeFile(t, existing, "X")
+
+	m, _ := newManager(t)
+	err := m.RenameBatch([]RenamePair{{Old: a, New: existing}})
+	if err == nil || !strings.Contains(err.Error(), "exists") {
+		t.Fatalf("expected exists error, got %v", err)
+	}
+	// Nothing should have been renamed.
+	if data, _ := os.ReadFile(a); string(data) != "A" {
+		t.Error("source changed on failed batch")
+	}
+}
+
+func TestRenameBatchSequence(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	b := filepath.Join(root, "b.txt")
+	writeFile(t, a, "A")
+	writeFile(t, b, "B")
+
+	m, _ := newManager(t)
+	// a -> b and b -> c where c does not exist: order matters to a naive impl.
+	c := filepath.Join(root, "c.txt")
+	if err := m.RenameBatch([]RenamePair{{Old: a, New: b}, {Old: b, New: c}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a); !os.IsNotExist(err) {
+		t.Error("a still exists")
+	}
+	if data, _ := os.ReadFile(b); string(data) != "A" {
+		t.Errorf("b = %q, want A", data)
+	}
+	if data, _ := os.ReadFile(c); string(data) != "B" {
+		t.Errorf("c = %q, want B", data)
+	}
+}
+
 func TestDrives(t *testing.T) {
 	drives := Drives()
 	if len(drives) == 0 {

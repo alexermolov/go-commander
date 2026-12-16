@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowRight, Loader2, X } from 'lucide-react';
 import { api, onProgress } from '../api';
 import type { Progress } from '../types';
 import { useI18n } from '../i18n';
-import { baseName, formatCount, formatSize, uid } from '../utils';
+import { baseName, formatCount, formatSize, joinPath, parentOf, uid } from '../utils';
 
 // ---------------------------------------------------------------- Copy/Move
 
@@ -347,6 +347,229 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
               : recycle
                 ? t('dialog.deleteToRecycle')
                 : t('dialog.deletePermanently')}
+          </button>
+          <button className="btn" onClick={onClose} disabled={running}>
+            {t('common.cancel')}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- Bulk rename
+
+export interface BulkRenameEntry {
+  name: string;
+  path: string;
+}
+
+interface BulkRenameProps {
+  entries: BulkRenameEntry[];
+  onClose: () => void;
+  onDone: () => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+// splitName breaks "report.tar.gz" into base "report.tar" and ext "gz" so a
+// mask that omits {ext} does not silently drop a compound extension's tail.
+function splitName(name: string): { base: string; ext: string } {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) {
+    return { base: name, ext: '' };
+  }
+  return { base: name.slice(0, dot), ext: name.slice(dot + 1) };
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// applyReplace performs a literal (non-regex) find/replace. The replacement is
+// inserted verbatim, so "$" and "\\" in it are not treated specially.
+function applyReplace(name: string, search: string, repl: string, caseSensitive: boolean): string {
+  if (!search) {
+    return name;
+  }
+  const re = new RegExp(escapeRegExp(search), caseSensitive ? 'g' : 'gi');
+  return name.replace(re, () => repl);
+}
+
+interface NameOptions {
+  search: string;
+  repl: string;
+  caseSensitive: boolean;
+  mask: string;
+  start: number;
+  digits: number;
+}
+
+function makeName(original: string, index: number, o: NameOptions): string {
+  const { base, ext } = splitName(original);
+  if (o.mask.trim()) {
+    const counter = String(o.start + index).padStart(Math.max(0, o.digits), '0');
+    return o.mask
+      .replace(/\{name\}/gi, base)
+      .replace(/\{ext\}/gi, ext)
+      .replace(/\{n\}/gi, counter);
+  }
+  return applyReplace(original, o.search, o.repl, o.caseSensitive);
+}
+
+export function BulkRenameDialog({ entries, onClose, onDone, onToast }: BulkRenameProps) {
+  const { t } = useI18n();
+  const [search, setSearch] = useState('');
+  const [repl, setRepl] = useState('');
+  const [mask, setMask] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [start, setStart] = useState(1);
+  const [digits, setDigits] = useState(2);
+  const [error, setError] = useState('');
+  const [running, setRunning] = useState(false);
+
+  const dir = parentOf(entries[0]?.path ?? '') ?? '';
+
+  const opts: NameOptions = { search, repl, caseSensitive, mask, start, digits };
+  const rows = entries.map((entry, i) => ({ entry, newName: makeName(entry.name, i, opts) }));
+
+  // A name is invalid when it is empty, contains a path separator, or is
+  // produced by more than one entry (a duplicate would make the batch fail).
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const key = r.newName.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const invalid = new Set<string>();
+  for (const r of rows) {
+    const key = r.newName.toLowerCase();
+    if (!r.newName.trim() || /[\\/]/.test(r.newName) || (counts.get(key) ?? 0) > 1) {
+      invalid.add(key);
+    }
+  }
+
+  const changed = rows.filter((r) => r.newName !== r.entry.name);
+  const canApply = changed.length > 0 && invalid.size === 0 && !running;
+
+  const apply = async () => {
+    if (!canApply) {
+      return;
+    }
+    setRunning(true);
+    setError('');
+    const pairs = changed.map((r) => ({ old: r.entry.path, new: joinPath(dir, r.newName) }));
+    const res = await api.renameBatch(pairs);
+    setRunning(false);
+    if (!res.ok) {
+      setError(res.error ?? t('toast.renameFailed'));
+      return;
+    }
+    onToast(t('toast.renamed', { n: formatCount(pairs.length) }), 'info');
+    onDone();
+    onClose();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void apply();
+    }
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal modal-wide">
+        <header className="modal-header">
+          <span>{t('dialog.bulkRename.title')}</span>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body" onKeyDown={onKeyDown}>
+          <div className="rename-grid">
+            <label className="field">
+              <span>{t('dialog.bulkRename.find')}</span>
+              <input value={search} onChange={(e) => setSearch(e.target.value)} spellCheck={false} />
+            </label>
+            <label className="field">
+              <span>{t('dialog.bulkRename.replace')}</span>
+              <input value={repl} onChange={(e) => setRepl(e.target.value)} spellCheck={false} />
+            </label>
+          </div>
+
+          <label className="field">
+            <span>{t('dialog.bulkRename.mask')}</span>
+            <input
+              value={mask}
+              onChange={(e) => setMask(e.target.value)}
+              placeholder="{name}_{n}.{ext}"
+              spellCheck={false}
+            />
+          </label>
+          <div className="rename-mask-hint">{t('dialog.bulkRename.maskHint')}</div>
+
+          <div className="rename-options">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={caseSensitive}
+                onChange={(e) => setCaseSensitive(e.target.checked)}
+              />
+              <span>{t('dialog.bulkRename.caseSensitive')}</span>
+            </label>
+            <label className="field field-inline">
+              <span>{t('dialog.bulkRename.start')}</span>
+              <input
+                type="number"
+                min={0}
+                value={start}
+                onChange={(e) => setStart(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </label>
+            <label className="field field-inline">
+              <span>{t('dialog.bulkRename.digits')}</span>
+              <input
+                type="number"
+                min={0}
+                max={8}
+                value={digits}
+                onChange={(e) => setDigits(Math.min(8, Math.max(0, Number(e.target.value) || 0)))}
+              />
+            </label>
+          </div>
+
+          <div className="rename-list">
+            {changed.length === 0 ? (
+              <div className="rename-empty">{t('dialog.bulkRename.noChanges')}</div>
+            ) : (
+              changed.slice(0, 300).map((r) => {
+                const bad = invalid.has(r.newName.toLowerCase());
+                return (
+                  <div key={r.entry.path} className={`rename-row${bad ? ' rename-row-bad' : ''}`}>
+                    <span className="rename-old" title={r.entry.name}>
+                      {r.entry.name}
+                    </span>
+                    <ArrowRight size={12} className="rename-arrow" />
+                    <span className="rename-new" title={r.newName}>
+                      {r.newName}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+            {changed.length > 300 ? (
+              <div className="rename-empty">{t('dialog.andMore', { n: formatCount(changed.length - 300) })}</div>
+            ) : null}
+          </div>
+
+          {invalid.size > 0 ? <div className="modal-error">{t('dialog.bulkRename.invalid')}</div> : null}
+          {error ? <div className="modal-error">{error}</div> : null}
+        </div>
+        <footer className="modal-footer">
+          <button className="btn btn-primary" onClick={() => void apply()} disabled={!canApply}>
+            {running ? t('dialog.running') : t('dialog.bulkRename.apply', { n: formatCount(changed.length) })}
           </button>
           <button className="btn" onClick={onClose} disabled={running}>
             {t('common.cancel')}

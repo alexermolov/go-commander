@@ -12,6 +12,7 @@ import type {
   ListResult,
   OpResult,
   Progress,
+  RenamePair,
   RunRequest,
   SplitInfo,
   TextResult,
@@ -67,6 +68,8 @@ export const api = {
   mkdir: (path: string) => bindings().Ops.Mkdir(path) as Promise<OpResult>,
   rename: (oldPath: string, newPath: string) =>
     bindings().Ops.Rename(oldPath, newPath) as Promise<OpResult>,
+  renameBatch: (pairs: RenamePair[]) =>
+    bindings().Ops.RenameBatch(pairs) as Promise<OpResult>,
 
   read: (path: string, limit = 8 << 20) =>
     bindings().Viewer.Read({ path, limit }) as Promise<TextResult>,
