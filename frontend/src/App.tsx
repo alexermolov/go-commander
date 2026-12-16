@@ -4,7 +4,7 @@ import { useI18n } from './i18n';
 import Panel from './components/Panel';
 import Viewer from './components/Viewer';
 import Finder from './components/Finder';
-import { BulkRenameDialog, CopyMoveDialog, DeleteDialog, PromptDialog } from './components/dialogs';
+import { BulkRenameDialog, CopyMoveDialog, ArchiveDialog, DeleteDialog, PromptDialog } from './components/dialogs';
 import type { BulkRenameEntry } from './components/dialogs';
 import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
 import { CommandPalette } from './components/CommandPalette';
@@ -20,6 +20,7 @@ import {
   Command as CommandIcon,
   Copy,
   Eye,
+  FileArchive,
   FilePlus,
   FolderPlus,
   HardDrive,
@@ -168,6 +169,7 @@ function cursorRowClientPoint(side: Side, cursor: number): { x: number; y: numbe
 
 type Dialog =
   | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string }
+  | { kind: 'archive'; sources: string[]; dest: string }
   | { kind: 'mkdir'; base: string }
   | { kind: 'newfile'; base: string }
   | { kind: 'rename'; base: string; source: string }
@@ -632,6 +634,24 @@ export default function App() {
     [addToast, cursorEntry, otherTab, selectedPaths, t],
   );
 
+  const startArchive = useCallback(() => {
+    const sources = selectedPaths();
+    if (sources.length === 0) {
+      return;
+    }
+    if (isVirtualPath(tab.path)) {
+      addToast(t('toast.cannotCreateArchiveInArchive'), 'error');
+      return;
+    }
+    const rawBase = sources.length === 1 ? baseName(sources[0]) : baseName(tab.path);
+    const stem =
+      rawBase.replace(/\.[^.]+$/, '') && !/^[A-Za-z]:$/.test(rawBase)
+        ? rawBase.replace(/\.[^.]+$/, '')
+        : 'archive';
+    const dest = joinPath(tab.path, `${stem}.zip`);
+    setDialog({ kind: 'archive', sources, dest });
+  }, [addToast, selectedPaths, tab.path, t]);
+
   const startMkdir = useCallback(() => {
     if (isVirtualPath(tab.path)) {
       addToast(t('toast.cannotCreateFolderInArchive'), 'error');
@@ -896,6 +916,11 @@ export default function App() {
     if (e.altKey && e.key === 'F7') {
       e.preventDefault();
       setFinderOpen(true);
+      return;
+    }
+    if (e.altKey && e.key === 'F5') {
+      e.preventDefault();
+      startArchive();
       return;
     }
     // Shift+F10 and the dedicated Menu key open the native context menu.
@@ -1241,6 +1266,14 @@ export default function App() {
       action: () => startCopyMove('move', false),
     },
     {
+      id: 'archive',
+      group: t('palette.group.files'),
+      label: t('cmd.archive'),
+      shortcut: 'Alt+F5',
+      icon: <FileArchive size={14} />,
+      action: () => startArchive(),
+    },
+    {
       id: 'new-folder',
       group: t('palette.group.files'),
       label: t('cmd.newFolder'),
@@ -1434,6 +1467,16 @@ export default function App() {
           initialDest={dialog.dest}
           onClose={() => setDialog(null)}
           onDone={refreshBoth}
+          onToast={addToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'archive' ? (
+        <ArchiveDialog
+          sources={dialog.sources}
+          initialPath={dialog.dest}
+          onClose={() => setDialog(null)}
+          onDone={() => refresh(side)}
           onToast={addToast}
         />
       ) : null}

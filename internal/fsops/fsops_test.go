@@ -2,12 +2,15 @@ package fsops
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mholt/archives"
+
+	"go-commander/internal/vfs"
 )
 
 func newManager(t *testing.T) (*Manager, *[]Progress) {
@@ -284,6 +287,85 @@ func TestRenameBatchSequence(t *testing.T) {
 	if data, _ := os.ReadFile(c); string(data) != "B" {
 		t.Errorf("c = %q, want B", data)
 	}
+}
+
+func TestArchiveZip(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	writeFile(t, filepath.Join(src, "a.txt"), "A")
+	writeFile(t, filepath.Join(src, "sub", "b.txt"), "B")
+	dest := filepath.Join(root, "pack.zip")
+
+	m, events := newManager(t)
+	if err := m.Archive(ArchiveRequest{OpID: "op1", Sources: []string{src}, DestPath: dest}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*events) == 0 || !(*events)[len(*events)-1].Finished {
+		t.Errorf("expected finished progress event")
+	}
+
+	// Read the archive back through the virtual FS.
+	entries, err := vfs.ListDir(context.Background(), dest+`\`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		names[e.Name] = true
+	}
+	if !names["src"] {
+		t.Errorf("archive is missing the top folder, entries: %v", names)
+	}
+	if got := readFromArchive(t, dest, "src/sub/b.txt"); got != "B" {
+		t.Errorf("b.txt = %q, want B", got)
+	}
+}
+
+func TestArchiveTarGz(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	writeFile(t, a, "hello")
+	dest := filepath.Join(root, "pack.tar.gz")
+
+	m, _ := newManager(t)
+	if err := m.Archive(ArchiveRequest{Sources: []string{a}, DestPath: dest}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFromArchive(t, dest, "a.txt"); got != "hello" {
+		t.Errorf("a.txt = %q, want hello", got)
+	}
+}
+
+func TestArchiveConflict(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	dest := filepath.Join(root, "pack.zip")
+	writeFile(t, a, "A")
+	writeFile(t, dest, "existing")
+
+	m, _ := newManager(t)
+	err := m.Archive(ArchiveRequest{Sources: []string{a}, DestPath: dest, Mode: "ask"})
+	var conflict *ConflictError
+	if !asConflict(err, &conflict) {
+		t.Fatalf("expected ConflictError, got %v", err)
+	}
+	if data, _ := os.ReadFile(dest); string(data) != "existing" {
+		t.Errorf("archive overwritten despite ask: %q", data)
+	}
+}
+
+func readFromArchive(t *testing.T, pack, inner string) string {
+	t.Helper()
+	rc, _, err := vfs.OpenFile(context.Background(), pack+`\`+inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func TestDrives(t *testing.T) {

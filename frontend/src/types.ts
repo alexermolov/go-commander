@@ -67,6 +67,13 @@ export interface DeleteRequest {
   recycle: boolean;
 }
 
+export interface ArchiveRequest {
+  opId: string;
+  sources: string[];
+  destPath: string;
+  mode: 'ask' | 'overwrite';
+}
+
 export interface RenamePair {
   old: string;
   new: string;

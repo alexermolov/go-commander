@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Loader2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, FileArchive, Loader2, X } from 'lucide-react';
 import { api, onProgress } from '../api';
 import type { Progress } from '../types';
 import { useI18n } from '../i18n';
@@ -177,6 +177,182 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
               ) : (
                 <button className="btn btn-primary" onClick={() => void run('ask')}>
                   {verb}
+                </button>
+              )}
+              <button className="btn" onClick={onClose}>
+                {t('common.cancel')}
+              </button>
+            </>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------- Archive
+
+interface ArchiveProps {
+  sources: string[];
+  initialPath: string;
+  onClose: () => void;
+  onDone: () => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }: ArchiveProps) {
+  const { t, tn } = useI18n();
+  const [dest, setDest] = useState(initialPath);
+  const [phase, setPhase] = useState<'input' | 'running'>('input');
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const opIdRef = useRef(uid());
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  useEffect(() => {
+    return onProgress((p) => {
+      if (p.opId === opIdRef.current) {
+        setProgress(p);
+      }
+    });
+  }, []);
+
+  const run = async (mode: 'ask' | 'overwrite') => {
+    if (!dest.trim()) {
+      setError(t('dialog.enterArchiveName'));
+      return;
+    }
+    setConflict(null);
+    setError('');
+    setProgress(null);
+    setPhase('running');
+    const res = await api.archive({
+      opId: opIdRef.current,
+      sources,
+      destPath: dest.trim(),
+      mode,
+    });
+    if (res.ok) {
+      onToast(t('toast.opDone', { op: t('op.archive.title') }), 'info');
+      onDone();
+      onClose();
+      return;
+    }
+    if (res.conflict) {
+      setConflict(res.conflict);
+      setPhase('input');
+      return;
+    }
+    setPhase('input');
+    if (res.canceled) {
+      setError(t('dialog.canceled'));
+    } else {
+      setError(res.error ?? t('dialog.unknownError'));
+    }
+  };
+
+  const cancel = () => {
+    void api.cancel(opIdRef.current);
+  };
+
+  const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal">
+        <header className="modal-header">
+          <span>{t('op.archive.title')}</span>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body">
+          <div className="op-summary">
+            {sources.length === 1 ? (
+              <span className="op-source-name">{baseName(sources[0])}</span>
+            ) : (
+              <span className="op-source-name">{tn('dialog.objects', sources.length)}</span>
+            )}
+            <ArrowRight size={14} className="op-arrow" />
+            <FileArchive size={16} className="op-arrow" />
+          </div>
+          <label className="field">
+            <span>{t('dialog.archivePath')}</span>
+            <input
+              ref={inputRef}
+              value={dest}
+              onChange={(e) => setDest(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void run('ask');
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onClose();
+                }
+              }}
+              spellCheck={false}
+            />
+          </label>
+
+          {conflict ? (
+            <div className="conflict-box">
+              <AlertTriangle size={16} className="conflict-icon" />
+              <div>
+                <div>{t('dialog.fileExists')}</div>
+                <div className="conflict-path">{conflict}</div>
+              </div>
+            </div>
+          ) : null}
+
+          {phase === 'running' ? (
+            <div className="progress-box">
+              <div className="progress-line">
+                <Loader2 size={14} className="spin" />
+                <span>{t('dialog.running')}</span>
+              </div>
+              <div className="progress-bar">
+                <div className="progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="progress-meta">
+                <span>
+                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
+                </span>
+                <span>
+                  {progress
+                    ? t('dialog.filesProgress', {
+                        done: formatCount(progress.files),
+                        total: formatCount(progress.totalFiles),
+                      })
+                    : ''}
+                </span>
+              </div>
+              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+            </div>
+          ) : null}
+
+          {error ? <div className="modal-error">{error}</div> : null}
+        </div>
+        <footer className="modal-footer">
+          {phase === 'running' ? (
+            <button className="btn" onClick={cancel}>
+              {t('common.cancel')}
+            </button>
+          ) : (
+            <>
+              {conflict ? (
+                <button className="btn btn-danger" onClick={() => void run('overwrite')}>
+                  {t('dialog.overwriteAll')}
+                </button>
+              ) : (
+                <button className="btn btn-primary" onClick={() => void run('ask')}>
+                  {t('op.archive.verb')}
                 </button>
               )}
               <button className="btn" onClick={onClose}>

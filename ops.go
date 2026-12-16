@@ -116,3 +116,21 @@ func (s *Ops) RenameBatch(pairs []RenamePair) OpResult {
 	}
 	return resultFromErr(s.mgr.RenameBatch(ps))
 }
+
+// ArchiveRequest describes an archive-creation request.
+type ArchiveRequest struct {
+	OpID     string   `json:"opId"`
+	Sources  []string `json:"sources"`
+	DestPath string   `json:"destPath"`
+	Mode     string   `json:"mode"` // "ask" | "overwrite"
+}
+
+// Archive packs the given sources into a new archive file.
+func (s *Ops) Archive(req ArchiveRequest) OpResult {
+	return resultFromErr(s.mgr.Archive(fsops.ArchiveRequest{
+		OpID:     req.OpID,
+		Sources:  req.Sources,
+		DestPath: req.DestPath,
+		Mode:     req.Mode,
+	}))
+}

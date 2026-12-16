@@ -3,6 +3,7 @@
 
 import type {
   AppConfig,
+  ArchiveRequest,
   DeleteRequest,
   Drive,
   FindBatch,
@@ -70,6 +71,7 @@ export const api = {
     bindings().Ops.Rename(oldPath, newPath) as Promise<OpResult>,
   renameBatch: (pairs: RenamePair[]) =>
     bindings().Ops.RenameBatch(pairs) as Promise<OpResult>,
+  archive: (req: ArchiveRequest) => bindings().Ops.Archive(req) as Promise<OpResult>,
 
   read: (path: string, limit = 8 << 20) =>
     bindings().Viewer.Read({ path, limit }) as Promise<TextResult>,
