@@ -223,6 +223,21 @@ const ruStrings = {
   'viewer.modified': '● изменено',
   'viewer.hint':
     'Ctrl+D — мультикурсор · Ctrl+F — поиск · F4 — режим правки · Tab — кнопки · ←→ — выбор кнопки',
+  'viewer.badgeImage': 'изображение',
+  'viewer.imageTooLarge': 'Изображение слишком большое для встроенного просмотра',
+  'viewer.openExternal': 'Открыть в системе',
+  'viewer.zoomIn': 'Увеличить (+)',
+  'viewer.zoomOut': 'Уменьшить (−)',
+  'viewer.rotate': 'Повернуть (R)',
+  'viewer.fit': 'Вписать (F)',
+  'viewer.actual': '1:1',
+  'viewer.reset': 'Сбросить (0)',
+  'viewer.preview': 'Предпросмотр (M)',
+  'viewer.source': 'Исходный текст (M)',
+  'viewer.imageHint': 'Колесо — масштаб · +/− — зум · 0 — сброс · R — поворот · F — вписать',
+  'viewer.previewHint': 'Предпросмотр Markdown · M — исходник',
+  'toast.openFailed': 'Не удалось открыть',
+  'toast.imageTooLarge': 'Изображение слишком большое для просмотра здесь',
 } as const;
 
 type MessageKey = keyof typeof ruStrings;
@@ -423,6 +438,21 @@ const enStrings: Record<MessageKey, string> = {
   'viewer.modified': '● modified',
   'viewer.hint':
     'Ctrl+D — multi-cursor · Ctrl+F — search · F4 — edit mode · Tab — buttons · ←→ — pick button',
+  'viewer.badgeImage': 'image',
+  'viewer.imageTooLarge': 'Image is too large for the built-in viewer',
+  'viewer.openExternal': 'Open with system app',
+  'viewer.zoomIn': 'Zoom in (+)',
+  'viewer.zoomOut': 'Zoom out (−)',
+  'viewer.rotate': 'Rotate (R)',
+  'viewer.fit': 'Fit (F)',
+  'viewer.actual': '1:1',
+  'viewer.reset': 'Reset (0)',
+  'viewer.preview': 'Preview (M)',
+  'viewer.source': 'Source (M)',
+  'viewer.imageHint': 'Wheel — zoom · +/− — zoom · 0 — reset · R — rotate · F — fit',
+  'viewer.previewHint': 'Markdown preview · M — source',
+  'toast.openFailed': 'Could not open',
+  'toast.imageTooLarge': 'Image is too large to preview here',
 };
 
 // ------------------------------------------------------------------- plurals

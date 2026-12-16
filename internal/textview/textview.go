@@ -22,6 +22,10 @@ type Result struct {
 	Size      int64  `json:"size"`
 	Truncated bool   `json:"truncated"`
 	Binary    bool   `json:"binary"`
+	// Kind is "text", "binary" or "image" and tells the UI how to render
+	// Content. Images carry a data URL in Content and a MIME type in Mime.
+	Kind string `json:"kind"`
+	Mime string `json:"mime,omitempty"`
 }
 
 const (
@@ -42,6 +46,7 @@ func Read(r io.Reader, size int64, limit int64) (*Result, error) {
 	res := &Result{
 		Size:      size,
 		Truncated: size > int64(len(data)),
+		Kind:      "text",
 	}
 
 	// BOM-based UTF-16.
@@ -62,6 +67,7 @@ func Read(r io.Reader, size int64, limit int64) (*Result, error) {
 
 	if isBinary(probe) {
 		res.Binary = true
+		res.Kind = "binary"
 		res.Encoding = "binary"
 		hexData := data
 		if len(hexData) > hexDumpLimit {

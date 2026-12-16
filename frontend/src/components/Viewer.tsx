@@ -8,17 +8,25 @@ import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
   AlertTriangle,
+  ExternalLink,
+  Eye,
   FileWarning,
+  Maximize,
   Pencil,
+  RotateCw,
   Save,
+  Scan,
   Search,
   WrapText,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { api } from '../api';
 import type { TextResult, ViewerState } from '../types';
 import { useI18n } from '../i18n';
 import { formatSize } from '../utils';
+import MarkdownView from './Markdown';
 
 interface Props {
   state: ViewerState;
@@ -91,6 +99,172 @@ function buttonRowKeys(
   };
 }
 
+const MARKDOWN_EXT = /\.(md|markdown|mdown|mkd)$/i;
+
+// ImageView shows an image with zoom, rotate and pan. Zoom is driven by the
+// mouse wheel or +/−; panning works once the image is larger than the viewport.
+function ImageView({ src, alt }: { src: string; alt: string }) {
+  const { t } = useI18n();
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(true);
+  const [scale, setScale] = useState(1);
+  const [rotate, setRotate] = useState(0);
+  const [nat, setNat] = useState({ w: 0, h: 0 });
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+
+  const reset = useCallback(() => {
+    setFit(true);
+    setScale(1);
+    setRotate(0);
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  const zoom = useCallback((factor: number) => {
+    setScale((s) => Math.min(16, Math.max(0.1, s * factor)));
+  }, []);
+
+  // Native wheel listener so preventDefault can stop page scrolling.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) {
+      return;
+    }
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoom]);
+
+  // Keyboard shortcuts that only make sense while an image is shown.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) {
+        return;
+      }
+      switch (e.key) {
+        case '+':
+        case '=':
+          e.preventDefault();
+          zoom(1.15);
+          break;
+        case '-':
+        case '_':
+          e.preventDefault();
+          zoom(1 / 1.15);
+          break;
+        case '0':
+          e.preventDefault();
+          reset();
+          break;
+        case 'r':
+        case 'R':
+          e.preventDefault();
+          setRotate((r) => (r + 90) % 360);
+          break;
+        case 'f':
+        case 'F':
+          e.preventDefault();
+          setFit((f) => !f);
+          break;
+        default:
+          return;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reset, zoom]);
+
+  const pannable = !fit || scale > 1;
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pannable) {
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) {
+      return;
+    }
+    setOffset({ x: d.ox + (e.clientX - d.x), y: d.oy + (e.clientY - d.y) });
+  };
+  const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) {
+      return;
+    }
+    drag.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* pointer already released */
+    }
+  };
+
+  const imgStyle: React.CSSProperties = {
+    transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale}) rotate(${rotate}deg)`,
+    ...(fit ? { maxWidth: '100%', maxHeight: '100%' } : nat.w ? { width: nat.w, height: nat.h } : {}),
+    cursor: pannable ? 'grab' : 'default',
+  };
+
+  return (
+    <div
+      className="viewer-image"
+      ref={wrapRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+    >
+      <img
+        src={src}
+        alt={alt}
+        style={imgStyle}
+        draggable={false}
+        onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+      />
+      <div className="viewer-image-bar" onPointerDown={(e) => e.stopPropagation()}>
+        <button className="icon-btn" onClick={() => zoom(1 / 1.15)} title={t('viewer.zoomOut')}>
+          <ZoomOut size={14} />
+        </button>
+        <span className="viewer-image-zoom">{Math.round(scale * 100)}%</span>
+        <button className="icon-btn" onClick={() => zoom(1.15)} title={t('viewer.zoomIn')}>
+          <ZoomIn size={14} />
+        </button>
+        <button
+          className={`icon-btn ${fit ? 'icon-btn-on' : ''}`}
+          onClick={() => setFit((f) => !f)}
+          title={t('viewer.fit')}
+        >
+          <Maximize size={14} />
+        </button>
+        <button
+          className="icon-btn"
+          onClick={() => {
+            setFit(false);
+            setScale(1);
+            setOffset({ x: 0, y: 0 });
+          }}
+          title={t('viewer.actual')}
+        >
+          <Scan size={14} />
+        </button>
+        <button
+          className="icon-btn"
+          onClick={() => setRotate((r) => (r + 90) % 360)}
+          title={t('viewer.rotate')}
+        >
+          <RotateCw size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Viewer({ state, onClose, onToast }: Props) {
   const { t, tn } = useI18n();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -109,7 +283,17 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   const [confirmClose, setConfirmClose] = useState(false);
   const [status, setStatus] = useState({ line: 1, col: 1, sel: 1 });
 
-  const editable = edit && !state.virtual && !meta?.binary;
+  const isMarkdown = MARKDOWN_EXT.test(state.name);
+  const [mdPreview, setMdPreview] = useState(isMarkdown);
+  const isImage = meta?.kind === 'image';
+  const showPreview = isMarkdown && !edit && mdPreview && !isImage;
+
+  const editable = edit && !state.virtual && !meta?.binary && !isImage;
+
+  // Reset the markdown preview toggle when switching files.
+  useEffect(() => {
+    setMdPreview(MARKDOWN_EXT.test(state.name));
+  }, [state.path, state.name]);
 
   // Load content.
   useEffect(() => {
@@ -137,7 +321,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   // Create the editor once content arrives.
   useEffect(() => {
     const parent = mountRef.current;
-    if (!parent || !meta) {
+    if (!parent || !meta || isImage || showPreview) {
       return;
     }
     viewRef.current?.destroy();
@@ -187,7 +371,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
       viewRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta, state.name, state.path]);
+  }, [meta, state.name, state.path, isImage, showPreview]);
 
   // Live-reconfigure read-only state.
   useEffect(() => {
@@ -217,6 +401,32 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     onToast(t('toast.saved'), 'info');
     return true;
   }, [onToast, state.path, t]);
+
+  const openExternal = useCallback(() => {
+    void api.openWith(state.path).then((err) => {
+      if (err) {
+        onToast(err, 'error');
+      }
+    });
+  }, [onToast, state.path]);
+
+  // Toggle the markdown preview with M when not editing.
+  useEffect(() => {
+    if (isImage || !isMarkdown) {
+      return;
+    }
+    const handler = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) {
+        return;
+      }
+      if (!edit && (e.key === 'm' || e.key === 'M')) {
+        e.preventDefault();
+        setMdPreview((p) => !p);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [edit, isImage, isMarkdown]);
 
   const requestClose = useCallback(() => {
     if (dirty && editable) {
@@ -254,6 +464,9 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   }, [confirmClose]);
 
   const toggleEdit = useCallback(() => {
+    if (isImage) {
+      return;
+    }
     if (state.virtual) {
       onToast(t('toast.editArchiveDisabled'), 'error');
       return;
@@ -264,7 +477,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     }
     setEdit((e) => !e);
     viewRef.current?.focus();
-  }, [meta?.binary, onToast, state.virtual, t]);
+  }, [isImage, meta?.binary, onToast, state.virtual, t]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const key = e.key;
@@ -323,13 +536,17 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           {meta ? (
             <>
               <span className="badge">{formatSize(meta.size)}</span>
-              <span className="badge">{meta.encoding}</span>
-              {meta.binary ? (
+              {isImage ? (
+                <span className="badge">{meta.mime ?? t('viewer.badgeImage')}</span>
+              ) : (
+                <span className="badge">{meta.encoding}</span>
+              )}
+              {!isImage && meta.binary ? (
                 <span className="badge badge-warn">
                   <FileWarning size={11} /> {t('viewer.badgeBinary')}
                 </span>
               ) : null}
-              {meta.truncated ? (
+              {!isImage && meta.truncated ? (
                 <span className="badge badge-warn">
                   <AlertTriangle size={11} /> {t('viewer.badgeTruncated')}
                 </span>
@@ -345,39 +562,61 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           aria-label={t('viewer.actions')}
           onKeyDown={buttonRowKeys(actionsRef)}
         >
-          <button
-            className={`icon-btn ${edit ? 'icon-btn-on' : ''}`}
-            onClick={toggleEdit}
-            title={t('viewer.edit')}
-          >
-            <Pencil size={14} />
-          </button>
-          <button
-            className={`icon-btn ${wrap ? 'icon-btn-on' : ''}`}
-            onClick={() => setWrap((w) => !w)}
-            title={t('viewer.wrap')}
-          >
-            <WrapText size={14} />
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => {
-              if (viewRef.current) {
-                openSearchPanel(viewRef.current);
-              }
-            }}
-            title={t('viewer.search')}
-          >
-            <Search size={14} />
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => void save()}
-            disabled={!editable}
-            title={t('viewer.save')}
-          >
-            <Save size={14} />
-          </button>
+          {isImage ? (
+            <button
+              className="icon-btn"
+              onClick={openExternal}
+              title={t('viewer.openExternal')}
+            >
+              <ExternalLink size={14} />
+            </button>
+          ) : (
+            <>
+              {isMarkdown ? (
+                <button
+                  className={`icon-btn ${mdPreview && !edit ? 'icon-btn-on' : ''}`}
+                  onClick={() => setMdPreview((p) => !p)}
+                  disabled={edit}
+                  title={mdPreview ? t('viewer.source') : t('viewer.preview')}
+                >
+                  <Eye size={14} />
+                </button>
+              ) : null}
+              <button
+                className={`icon-btn ${edit ? 'icon-btn-on' : ''}`}
+                onClick={toggleEdit}
+                title={t('viewer.edit')}
+              >
+                <Pencil size={14} />
+              </button>
+              <button
+                className={`icon-btn ${wrap ? 'icon-btn-on' : ''}`}
+                onClick={() => setWrap((w) => !w)}
+                title={t('viewer.wrap')}
+              >
+                <WrapText size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  if (viewRef.current) {
+                    openSearchPanel(viewRef.current);
+                  }
+                }}
+                title={t('viewer.search')}
+              >
+                <Search size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => void save()}
+                disabled={!editable}
+                title={t('viewer.save')}
+              >
+                <Save size={14} />
+              </button>
+            </>
+          )}
           <button className="icon-btn" onClick={requestClose} title={t('viewer.close')}>
             <X size={15} />
           </button>
@@ -423,16 +662,39 @@ export default function Viewer({ state, onClose, onToast }: Props) {
       <div className="viewer-body">
         {error ? <div className="viewer-error">{error}</div> : null}
         {!error && !meta ? <div className="viewer-loading">{t('viewer.loading')}</div> : null}
-        <div className="viewer-editor" ref={mountRef} />
+        {isImage ? (
+          meta && meta.content ? (
+            <ImageView src={meta.content} alt={state.name} />
+          ) : (
+            <div className="viewer-image-toolarge">
+              <p>{t('viewer.imageTooLarge')}</p>
+              <button className="btn" onClick={openExternal}>
+                {t('viewer.openExternal')}
+              </button>
+            </div>
+          )
+        ) : showPreview && meta ? (
+          <div className="viewer-editor">
+            <MarkdownView content={meta.content} />
+          </div>
+        ) : (
+          <div className="viewer-editor" ref={mountRef} />
+        )}
       </div>
 
       <footer className="viewer-footer">
-        <span>
-          {t('viewer.lineCol', { line: status.line, col: status.col })}
-        </span>
-        <span>{tn('viewer.cursors', status.sel)}</span>
-        {editable && dirty ? <span className="viewer-dirty">{t('viewer.modified')}</span> : null}
-        <span className="viewer-hint">{t('viewer.hint')}</span>
+        {isImage ? (
+          <span className="viewer-hint">{t('viewer.imageHint')}</span>
+        ) : showPreview ? (
+          <span className="viewer-hint">{t('viewer.previewHint')}</span>
+        ) : (
+          <>
+            <span>{t('viewer.lineCol', { line: status.line, col: status.col })}</span>
+            <span>{tn('viewer.cursors', status.sel)}</span>
+            {editable && dirty ? <span className="viewer-dirty">{t('viewer.modified')}</span> : null}
+            <span className="viewer-hint">{t('viewer.hint')}</span>
+          </>
+        )}
       </footer>
     </div>
   );

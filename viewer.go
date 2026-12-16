@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
+	"io"
+	"io/fs"
 	"os"
 
 	"go-commander/internal/fsops"
@@ -29,18 +33,46 @@ type ReadRequest struct {
 	Limit int64  `json:"limit"`
 }
 
-// Read loads file content with encoding detection.
+// Read loads file content with encoding detection. Images are returned as a
+// base64 data URL so the viewer can display them; this also works for images
+// that live inside archives.
 func (s *Viewer) Read(req ReadRequest) (textview.Result, error) {
 	rc, info, err := vfs.OpenFile(s.context(), req.Path)
 	if err != nil {
 		return textview.Result{}, err
 	}
 	defer rc.Close()
-	res, err := textview.Read(rc, info.Size(), req.Limit)
+
+	br := bufio.NewReaderSize(rc, 512)
+	probe, _ := br.Peek(512)
+	if mime, ok := textview.SniffImage(probe); ok {
+		return readImage(br, info, mime)
+	}
+
+	res, err := textview.Read(br, info.Size(), req.Limit)
 	if err != nil {
 		return textview.Result{}, err
 	}
 	return *res, nil
+}
+
+// imageInlineLimit caps how large an image may be to be sent to the viewer as a
+// data URL. Larger images are reported without content so the UI can offer to
+// open them with the system application instead.
+const imageInlineLimit = 64 << 20 // 64 MiB
+
+func readImage(r io.Reader, info fs.FileInfo, mime string) (textview.Result, error) {
+	res := textview.Result{Kind: "image", Mime: mime, Size: info.Size()}
+	if info.Size() > imageInlineLimit {
+		res.Truncated = true
+		return res, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r, imageInlineLimit+1))
+	if err != nil {
+		return textview.Result{}, err
+	}
+	res.Content = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	return res, nil
 }
 
 // Write saves content to a real file (editing is not supported inside

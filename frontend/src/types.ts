@@ -114,6 +114,8 @@ export interface TextResult {
   size: number;
   truncated: boolean;
   binary: boolean;
+  kind: 'text' | 'binary' | 'image';
+  mime?: string;
 }
 
 export interface Bookmark {
