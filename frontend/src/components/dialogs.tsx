@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, FileArchive, Loader2, X } from 'lucide-react';
-import { api, onProgress } from '../api';
+import { api, onDeleteError, onProgress } from '../api';
 import type { Progress } from '../types';
 import { useI18n } from '../i18n';
 import { baseName, formatCount, formatSize, joinPath, parentOf, uid } from '../utils';
@@ -462,6 +462,7 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState('');
+  const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -479,18 +480,37 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
     });
   }, []);
 
+  useEffect(() => {
+    return onDeleteError((e) => {
+      if (e.opId === opIdRef.current) {
+        setFailed({ path: e.path, error: e.error });
+      }
+    });
+  }, []);
+
+  const decide = async (choice: 'skip' | 'skipall' | 'cancel') => {
+    setFailed(null);
+    await api.resolveDeleteError(opIdRef.current, choice);
+  };
+
   const doDelete = async (useRecycle: boolean) => {
     setRunning(true);
     setError('');
+    setFailed(null);
     setProgress(null);
     const res = await api.deletePaths({ opId: opIdRef.current, paths: targets, recycle: useRecycle });
     setRunning(false);
+    setFailed(null);
     // Always resync the panels: a failed delete may still have removed
     // some items (e.g. a locked file stops the operation midway), so the
     // listing must reflect what actually remains.
     onDone();
     if (res.ok) {
-      onToast(t('toast.deleted'), 'info');
+      if (res.skipped && res.skipped.length > 0) {
+        onToast(t('toast.deletedSkipped', { n: formatCount(res.skipped.length) }), 'info');
+      } else {
+        onToast(t('toast.deleted'), 'info');
+      }
       onClose();
       return;
     }
@@ -554,6 +574,16 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
                 <span>{progress?.total ? formatSize(progress.done) + ' / ' + formatSize(progress.total) : ''}</span>
               </div>
               {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+              {failed ? (
+                <div className="conflict-box">
+                  <AlertTriangle size={16} className="conflict-icon" />
+                  <div>
+                    <div>{t('dialog.deleteSkipPrompt')}</div>
+                    <div className="conflict-path">{failed.path}</div>
+                    <div className="conflict-path dim">{failed.error}</div>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : (
             <>
@@ -579,21 +609,37 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          <button
-            ref={confirmRef}
-            className="btn btn-danger"
-            disabled={running}
-            onClick={() => void doDelete(recycle)}
-          >
-            {running
-              ? t('dialog.deleting')
-              : recycle
-                ? t('dialog.deleteToRecycle')
-                : t('dialog.deletePermanently')}
-          </button>
-          <button className="btn" onClick={onClose} disabled={running}>
-            {t('common.cancel')}
-          </button>
+          {failed ? (
+            <>
+              <button className="btn btn-primary" onClick={() => void decide('skip')}>
+                {t('dialog.skip')}
+              </button>
+              <button className="btn" onClick={() => void decide('skipall')}>
+                {t('dialog.skipAll')}
+              </button>
+              <button className="btn" onClick={() => void decide('cancel')}>
+                {t('common.cancel')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                ref={confirmRef}
+                className="btn btn-danger"
+                disabled={running}
+                onClick={() => void doDelete(recycle)}
+              >
+                {running
+                  ? t('dialog.deleting')
+                  : recycle
+                    ? t('dialog.deleteToRecycle')
+                    : t('dialog.deletePermanently')}
+              </button>
+              <button className="btn" onClick={onClose} disabled={running}>
+                {t('common.cancel')}
+              </button>
+            </>
+          )}
         </footer>
       </div>
     </div>

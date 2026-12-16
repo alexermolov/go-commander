@@ -200,7 +200,7 @@ func TestDeleteAndMkdir(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(dir, "nested", "f.txt"), "x")
 
-	if err := m.Delete(DeleteRequest{Paths: []string{dir}}); err != nil {
+	if _, err := m.Delete(DeleteRequest{Paths: []string{dir}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

@@ -51,6 +51,13 @@ export interface OpResult {
   conflict?: string;
   error?: string;
   canceled: boolean;
+  skipped?: string[];
+}
+
+export interface DeleteErrorEvent {
+  opId: string;
+  path: string;
+  error: string;
 }
 
 export interface RunRequest {

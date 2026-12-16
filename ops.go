@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"go-commander/internal/fsops"
 
@@ -13,11 +14,14 @@ import (
 type Ops struct {
 	ctx context.Context
 	mgr *fsops.Manager
+
+	mu      sync.Mutex
+	pending map[string]chan string // opID -> channel awaiting a delete decision
 }
 
 // NewOps creates the operations service.
 func NewOps() *Ops {
-	o := &Ops{}
+	o := &Ops{pending: make(map[string]chan string)}
 	o.mgr = fsops.NewManager(func(p fsops.Progress) {
 		if o.ctx != nil {
 			runtime.EventsEmit(o.ctx, "op:progress", p)
@@ -39,10 +43,11 @@ type RunRequest struct {
 
 // OpResult is the result of any operation.
 type OpResult struct {
-	Ok       bool   `json:"ok"`
-	Conflict string `json:"conflict,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Canceled bool   `json:"canceled"`
+	Ok       bool     `json:"ok"`
+	Conflict string   `json:"conflict,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Canceled bool     `json:"canceled"`
+	Skipped  []string `json:"skipped,omitempty"`
 }
 
 func resultFromErr(err error) OpResult {
@@ -83,13 +88,82 @@ type DeleteRequest struct {
 	Recycle bool     `json:"recycle"`
 }
 
-// Delete removes the given paths.
+// Delete removes the given paths. When a path cannot be removed (for example
+// it is locked), the UI is asked whether to skip it via the "op:deleteError"
+// event and Ops.ResolveDeleteError.
 func (s *Ops) Delete(req DeleteRequest) OpResult {
-	return resultFromErr(s.mgr.Delete(fsops.DeleteRequest{
+	skipped, err := s.mgr.Delete(fsops.DeleteRequest{
 		OpID:    req.OpID,
 		Paths:   req.Paths,
 		Recycle: req.Recycle,
-	}))
+		OnError: func(ctx context.Context, path string, err error) fsops.DeleteChoice {
+			return s.promptDeleteError(ctx, req.OpID, path, err)
+		},
+	})
+	res := resultFromErr(err)
+	res.Skipped = skipped
+	return res
+}
+
+// DeleteErrorEvent is emitted when a path cannot be removed during a delete.
+type DeleteErrorEvent struct {
+	OpID  string `json:"opId"`
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// promptDeleteError emits a delete-error event and blocks until the frontend
+// responds through ResolveDeleteError. It aborts when there is no UI or the
+// operation is cancelled.
+func (s *Ops) promptDeleteError(ctx context.Context, opID, path string, err error) fsops.DeleteChoice {
+	if s.ctx == nil || opID == "" {
+		return fsops.DeleteAbort
+	}
+	ch := make(chan string, 1)
+	s.mu.Lock()
+	s.pending[opID] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, opID)
+		s.mu.Unlock()
+	}()
+	runtime.EventsEmit(s.ctx, "op:deleteError", DeleteErrorEvent{
+		OpID:  opID,
+		Path:  path,
+		Error: err.Error(),
+	})
+	select {
+	case choice := <-ch:
+		switch choice {
+		case "skip":
+			return fsops.DeleteSkip
+		case "skipall":
+			return fsops.DeleteSkipAll
+		default:
+			return fsops.DeleteAbort
+		}
+	case <-ctx.Done():
+		return fsops.DeleteAbort
+	}
+}
+
+// ResolveDeleteError delivers the user's decision for a running delete. choice
+// is "skip", "skipall" or "cancel". It reports whether a pending prompt was
+// waiting.
+func (s *Ops) ResolveDeleteError(opID, choice string) bool {
+	s.mu.Lock()
+	ch, ok := s.pending[opID]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- choice:
+		return true
+	default:
+		return false
+	}
 }
 
 // Mkdir creates a directory.

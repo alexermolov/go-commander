@@ -4,6 +4,7 @@
 import type {
   AppConfig,
   ArchiveRequest,
+  DeleteErrorEvent,
   DeleteRequest,
   Drive,
   FindBatch,
@@ -66,6 +67,8 @@ export const api = {
   run: (req: RunRequest) => bindings().Ops.Run(req) as Promise<OpResult>,
   cancel: (opId: string) => bindings().Ops.Cancel(opId) as Promise<boolean>,
   deletePaths: (req: DeleteRequest) => bindings().Ops.Delete(req) as Promise<OpResult>,
+  resolveDeleteError: (opId: string, choice: 'skip' | 'skipall' | 'cancel') =>
+    bindings().Ops.ResolveDeleteError(opId, choice) as Promise<boolean>,
   mkdir: (path: string) => bindings().Ops.Mkdir(path) as Promise<OpResult>,
   rename: (oldPath: string, newPath: string) =>
     bindings().Ops.Rename(oldPath, newPath) as Promise<OpResult>,
@@ -90,6 +93,17 @@ export function onProgress(cb: (p: Progress) => void): () => void {
   }
   return rt.EventsOn('op:progress', (...args: unknown[]) => {
     cb(args[0] as Progress);
+  });
+}
+
+// onDeleteError subscribes to delete failures that need a user decision.
+export function onDeleteError(cb: (e: DeleteErrorEvent) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('op:deleteError', (...args: unknown[]) => {
+    cb(args[0] as DeleteErrorEvent);
   });
 }
 
