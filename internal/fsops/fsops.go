@@ -520,16 +520,24 @@ func (m *Manager) Delete(req DeleteRequest) error {
 	ctx, cancel := m.track(req.OpID)
 	defer m.untrack(req.OpID, cancel)
 
-	ps := m.newProgress(req.OpID, "delete", 0, len(req.Paths))
+	// Pre-scan to report accurate file and byte progress.
+	var total int64
+	var totalFiles int
+	for _, p := range req.Paths {
+		files, bytes := countTree(p)
+		totalFiles += files
+		total += bytes
+	}
+
+	ps := m.newProgress(req.OpID, "delete", total, totalFiles)
 	ps.emit(true)
 
 	var err error
 	if req.Recycle {
-		err = recycle(req.Paths)
-		if err == nil {
-			for _, p := range req.Paths {
-				ps.fileDone(p)
-			}
+		if err = recycle(req.Paths); err == nil {
+			ps.p.Done = ps.p.Total
+			ps.p.Files = ps.p.TotalFs
+			ps.p.File = ""
 		}
 	} else {
 		for _, p := range req.Paths {
@@ -537,15 +545,88 @@ func (m *Manager) Delete(req DeleteRequest) error {
 				err = cerr
 				break
 			}
-			if perr := os.RemoveAll(p); perr != nil {
+			if perr := removeTree(ctx, p, ps); perr != nil {
 				err = perr
 				break
 			}
-			ps.fileDone(p)
 		}
 	}
 	ps.finish(err)
 	return err
+}
+
+// countTree returns the number of files and their total size under path.
+// Symlinks are counted as files and never followed; unreadable entries are
+// ignored so a partial count still allows progress reporting.
+func countTree(path string) (files int, bytes int64) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, 0
+	}
+	if !info.IsDir() {
+		if info.Mode().IsRegular() {
+			return 1, info.Size()
+		}
+		return 1, 0
+	}
+	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
+		}
+		files++
+		if fi, ierr := d.Info(); ierr == nil && fi.Mode().IsRegular() {
+			bytes += fi.Size()
+		}
+		return nil
+	})
+	return files, bytes
+}
+
+// removeTree deletes path recursively, reporting progress and honoring
+// cancellation. Read-only entries are made writable before retrying so the
+// behaviour matches os.RemoveAll. Missing paths are treated as already gone.
+func removeTree(ctx context.Context, path string, ps *progressState) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if info.IsDir() {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := removeTree(ctx, filepath.Join(path, e.Name()), ps); err != nil {
+				return err
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			_ = os.Chmod(path, 0o777)
+			if rerr := os.Remove(path); rerr != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		if cerr := os.Chmod(path, 0o666); cerr != nil {
+			return err
+		}
+		if rerr := os.Remove(path); rerr != nil {
+			return err
+		}
+	}
+	if info.Mode().IsRegular() {
+		ps.p.Done += info.Size()
+	}
+	ps.fileDone(path)
+	return nil
 }
 
 // ---------------------------------------------------------------- archiving

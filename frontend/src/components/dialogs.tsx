@@ -460,17 +460,37 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
   const { t } = useI18n();
   const [recycle, setRecycle] = useState(true);
   const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    // Move focus into the dialog so keyboard navigation starts here rather
+    // than on the panel behind the modal.
+    confirmRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    return onProgress((p) => {
+      if (p.opId === opIdRef.current) {
+        setProgress(p);
+      }
+    });
+  }, []);
 
   const doDelete = async (useRecycle: boolean) => {
     setRunning(true);
     setError('');
+    setProgress(null);
     const res = await api.deletePaths({ opId: opIdRef.current, paths: targets, recycle: useRecycle });
     setRunning(false);
+    // Always resync the panels: a failed delete may still have removed
+    // some items (e.g. a locked file stops the operation midway), so the
+    // listing must reflect what actually remains.
+    onDone();
     if (res.ok) {
       onToast(t('toast.deleted'), 'info');
-      onDone();
       onClose();
       return;
     }
@@ -482,38 +502,85 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
     setError(res.error ?? t('dialog.deleteFailed'));
   };
 
+  const pct = (() => {
+    if (!progress) {
+      return 0;
+    }
+    if (progress.total > 0) {
+      return Math.min(100, (progress.done / progress.total) * 100);
+    }
+    if (progress.totalFiles > 0) {
+      return Math.min(100, (progress.files / progress.totalFiles) * 100);
+    }
+    return 0;
+  })();
+
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div
+        className="modal"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !running) {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+      >
         <header className="modal-header">
           <span>{t('dialog.delete.title')}</span>
-          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+          <button className="icon-btn" onClick={onClose} disabled={running} title={t('common.close')}>
             <X size={15} />
           </button>
         </header>
         <div className="modal-body">
-          <div className="delete-list">
-            {names.slice(0, 8).map((n) => (
-              <div key={n} className="delete-item">
-                {n}
+          {running ? (
+            <div className="progress-box">
+              <div className="progress-line">
+                <Loader2 size={14} className="spin" />
+                <span>{t('dialog.deleting')}</span>
               </div>
-            ))}
-            {names.length > 8 ? <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div> : null}
-          </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={recycle}
-              onChange={(e) => setRecycle(e.target.checked)}
-              disabled={running}
-            />
-            <span>{t('dialog.toRecycle')}</span>
-          </label>
-          {!recycle ? <div className="danger-hint">{t('dialog.permanentHint')}</div> : null}
+              <div className="progress-bar">
+                <div className="progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="progress-meta">
+                <span>
+                  {progress
+                    ? t('dialog.filesProgress', {
+                        done: formatCount(progress.files),
+                        total: formatCount(progress.totalFiles),
+                      })
+                    : '…'}
+                </span>
+                <span>{progress?.total ? formatSize(progress.done) + ' / ' + formatSize(progress.total) : ''}</span>
+              </div>
+              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+            </div>
+          ) : (
+            <>
+              <div className="delete-list">
+                {names.slice(0, 8).map((n) => (
+                  <div key={n} className="delete-item">
+                    {n}
+                  </div>
+                ))}
+                {names.length > 8 ? <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div> : null}
+              </div>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={recycle}
+                  onChange={(e) => setRecycle(e.target.checked)}
+                />
+                <span>{t('dialog.toRecycle')}</span>
+              </label>
+              {!recycle ? <div className="danger-hint">{t('dialog.permanentHint')}</div> : null}
+            </>
+          )}
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
           <button
+            ref={confirmRef}
             className="btn btn-danger"
             disabled={running}
             onClick={() => void doDelete(recycle)}
@@ -667,7 +734,7 @@ export function BulkRenameDialog({ entries, onClose, onDone, onToast }: BulkRena
           <div className="rename-grid">
             <label className="field">
               <span>{t('dialog.bulkRename.find')}</span>
-              <input value={search} onChange={(e) => setSearch(e.target.value)} spellCheck={false} />
+              <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} spellCheck={false} />
             </label>
             <label className="field">
               <span>{t('dialog.bulkRename.replace')}</span>
