@@ -161,7 +161,7 @@ jobs:
           Copy-Item "build/bin/go-commander-amd64-installer-machine.exe" "build/bin/go-commander-$version-windows-amd64-setup-allusers.exe"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: go-commander-windows-amd64-${{ steps.version.outputs.version }}
           path: |
