@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, isWails } from './api';
 import { useI18n } from './i18n';
+import { THEMES, applyTheme, detectTheme, persistTheme } from './theme';
+import type { Theme } from './theme';
 import Panel from './components/Panel';
 import Viewer from './components/Viewer';
 import Finder from './components/Finder';
@@ -26,6 +28,7 @@ import {
   HardDrive,
   Languages,
   Menu,
+  Palette as PaletteIcon,
   Pencil,
   Plus,
   RefreshCw,
@@ -197,11 +200,18 @@ export default function App() {
   const [pathEditTick, setPathEditTick] = useState(0);
   const [toasts, addToast] = useToastState();
   const { t, lang, setLang } = useI18n();
+  const [theme, setTheme] = useState<Theme>(() => detectTheme());
 
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const saveTimer = useRef<number | undefined>(undefined);
+
+  // Apply the theme to <html> and persist it whenever it changes.
+  useEffect(() => {
+    applyTheme(theme);
+    persistTheme(theme);
+  }, [theme]);
 
   // ------------------------------------------------------------ loading
 
@@ -1396,6 +1406,14 @@ export default function App() {
       icon: <Languages size={14} />,
       action: () => setLang('en'),
     },
+    ...THEMES.map((opt): PaletteCommand => ({
+      id: `theme-${opt.id}`,
+      group: t('palette.group.theme'),
+      label: t(opt.labelKey),
+      hint: theme === opt.id ? t('palette.current') : undefined,
+      icon: <PaletteIcon size={14} />,
+      action: () => setTheme(opt.id),
+    })),
   ];
 
   return (

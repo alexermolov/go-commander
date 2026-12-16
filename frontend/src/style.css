@@ -1,5 +1,8 @@
 /* ============================ theme ============================ */
-:root {
+/* Each theme is a full palette of the same variables. The theme id lives on
+   <html data-theme="..."> and is switched from the command palette. */
+:root,
+:root[data-theme='slate'] {
   --bg: #17171b;
   --panel: #1e1e24;
   --panel-2: #26262e;
@@ -16,9 +19,124 @@
   --danger: #e05555;
   --warning: #e0a33e;
   --ok: #4caf72;
+  /* Derived tones used by a handful of rules. Overridden per theme so a
+     palette change reaches accents, glows and icon colours too. */
+  --accent-rgb: 76, 141, 255;
+  --warning-rgb: 224, 163, 62;
+  --danger-rgb: 224, 85, 85;
+  --on-accent: #cfe0ff;
+  --accent-text: #a9c4f5;
+  --selected-strong: #2b4171;
+  --scrollbar: #3c3c46;
+  --scrollbar-hover: #4b4b57;
+  --danger-text: #e88b8b;
+  --danger-text-soft: #e8a5a5;
+  --viewer-bg: #282c34;
+  --link: #7aa2f7;
+  --overlay: rgba(8, 8, 12, 0.55);
+  --icon-dir: #e5b95c;
+  --icon-archive: #cf8b45;
+  --icon-text: #9fb3c8;
+  --icon-code: #6fb3e0;
+  --icon-image: #b389e0;
+  --icon-video: #e07a9c;
+  --icon-audio: #7ad0b0;
+  --icon-json: #d8c25c;
+  --icon-link: #8ec7e8;
+  --icon-file: #83838f;
+  --btn-primary-text: #ffffff;
   --radius: 6px;
   --font-ui: 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* Classic Total Commander / Norton Commander look: deep blue panels, light
+   grey text, cyan highlights and yellow folders. */
+:root[data-theme='totalcmd'] {
+  --bg: #00005a;
+  --panel: #000080;
+  --panel-2: #000e94;
+  --panel-3: #0b2bb0;
+  --border: #2338b8;
+  --border-strong: #3a55e0;
+  --text: #d4d4d4;
+  --text-dim: #9a9ad6;
+  --text-faint: #6e6ebc;
+  --accent: #55ffff;
+  --accent-strong: #00cdd4;
+  --accent-bg: #0032a0;
+  --accent-bg-dim: #001f7a;
+  --danger: #ff6a6a;
+  --warning: #ffff5f;
+  --ok: #55ff55;
+  --accent-rgb: 85, 255, 255;
+  --warning-rgb: 255, 255, 95;
+  --danger-rgb: 255, 106, 106;
+  --on-accent: #001a66;
+  --accent-text: #b0ffff;
+  --selected-strong: #0056c8;
+  --scrollbar: #2a44c0;
+  --scrollbar-hover: #3d5ce0;
+  --danger-text: #ffb0b0;
+  --danger-text-soft: #ffc4c4;
+  --viewer-bg: #000055;
+  --link: #7fe0ff;
+  --overlay: rgba(0, 0, 40, 0.6);
+  --icon-dir: #ffff5f;
+  --icon-archive: #ffb35f;
+  --icon-text: #b8d0e8;
+  --icon-code: #7fd4ff;
+  --icon-image: #c9a0ff;
+  --icon-video: #ff9ac0;
+  --icon-audio: #7affc0;
+  --icon-json: #ffe66a;
+  --icon-link: #9ce6ff;
+  --icon-file: #a8a8d8;
+  --btn-primary-text: #001a66;
+}
+
+/* OLED-friendly pure black with an amber accent. */
+:root[data-theme='midnight'] {
+  --bg: #000000;
+  --panel: #0b0b0d;
+  --panel-2: #151519;
+  --panel-3: #1e1e24;
+  --border: #2a2a31;
+  --border-strong: #3d3d47;
+  --text: #e6e6ec;
+  --text-dim: #9a9aa6;
+  --text-faint: #63636e;
+  --accent: #ffb454;
+  --accent-strong: #f59e0b;
+  --accent-bg: #3a2a10;
+  --accent-bg-dim: #241a08;
+  --danger: #ff6b6b;
+  --warning: #ffcf5c;
+  --ok: #5fd39a;
+  --accent-rgb: 255, 180, 84;
+  --warning-rgb: 255, 207, 92;
+  --danger-rgb: 255, 107, 107;
+  --on-accent: #ffe6bf;
+  --accent-text: #ffcf8a;
+  --selected-strong: #4a3512;
+  --scrollbar: #2a2a31;
+  --scrollbar-hover: #3d3d47;
+  --danger-text: #ffa0a0;
+  --danger-text-soft: #ffc0c0;
+  --viewer-bg: #0b0b0d;
+  --link: #ffc470;
+  --overlay: rgba(0, 0, 0, 0.7);
+  --icon-dir: #ffcf5c;
+  --icon-archive: #f0a55a;
+  --icon-text: #a8bccf;
+  --icon-code: #7cc4f0;
+  --icon-image: #c39af0;
+  --icon-video: #f09ab5;
+  --icon-audio: #7ad9b5;
+  --icon-json: #e6cd5c;
+  --icon-link: #9adcf0;
+  --icon-file: #8a8a96;
+  --btn-primary-text: #1a1200;
 }
 
 * {
@@ -47,12 +165,12 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #3c3c46;
+  background: var(--scrollbar);
   border-radius: 5px;
   border: 2px solid var(--panel);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #4b4b57;
+  background: var(--scrollbar-hover);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -89,7 +207,7 @@ input {
 
 input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.18);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.18);
 }
 
 kbd {
@@ -185,7 +303,7 @@ kbd {
 
 .panel.active {
   border-color: var(--accent-strong);
-  box-shadow: 0 0 0 1px rgba(76, 141, 255, 0.25);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.25);
 }
 
 /* --- tabs --- */
@@ -303,7 +421,7 @@ kbd {
 
 .drive-current {
   background: var(--accent-bg);
-  color: #cfe0ff;
+  color: var(--on-accent);
   border-color: var(--accent-strong);
 }
 
@@ -362,8 +480,8 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--warning);
-  background: rgba(224, 163, 62, 0.1);
-  border: 1px solid rgba(224, 163, 62, 0.3);
+  background: rgba(var(--warning-rgb), 0.1);
+  border: 1px solid rgba(var(--warning-rgb), 0.3);
   border-radius: 3px;
   padding: 0 5px;
   line-height: 16px;
@@ -529,7 +647,7 @@ kbd {
 }
 
 .file-row.selected {
-  background: rgba(76, 141, 255, 0.16);
+  background: rgba(var(--accent-rgb), 0.16);
 }
 
 .file-row.cursor {
@@ -540,11 +658,11 @@ kbd {
 
 .file-row.cursor .col-attr,
 .file-row.cursor .col-date {
-  color: #a9c4f5;
+  color: var(--accent-text);
 }
 
 .file-row.selected.cursor {
-  background: #2b4171;
+  background: var(--selected-strong);
 }
 
 .name-text {
@@ -557,37 +675,37 @@ kbd {
 }
 
 .icon-dir {
-  color: #e5b95c;
+  color: var(--icon-dir);
 }
 .icon-up {
   color: var(--text-dim);
 }
 .icon-archive {
-  color: #cf8b45;
+  color: var(--icon-archive);
 }
 .icon-text {
-  color: #9fb3c8;
+  color: var(--icon-text);
 }
 .icon-code {
-  color: #6fb3e0;
+  color: var(--icon-code);
 }
 .icon-image {
-  color: #b389e0;
+  color: var(--icon-image);
 }
 .icon-video {
-  color: #e07a9c;
+  color: var(--icon-video);
 }
 .icon-audio {
-  color: #7ad0b0;
+  color: var(--icon-audio);
 }
 .icon-json {
-  color: #d8c25c;
+  color: var(--icon-json);
 }
 .icon-link {
-  color: #8ec7e8;
+  color: var(--icon-link);
 }
 .icon-file {
-  color: #83838f;
+  color: var(--icon-file);
 }
 
 .file-error {
@@ -659,7 +777,7 @@ kbd {
   z-index: 80;
   display: flex;
   flex-direction: column;
-  background: #282c34;
+  background: var(--viewer-bg);
   outline: none;
 }
 
@@ -719,12 +837,12 @@ kbd {
 
 .badge-warn {
   color: var(--warning);
-  border-color: rgba(224, 163, 62, 0.35);
-  background: rgba(224, 163, 62, 0.08);
+  border-color: rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.08);
 }
 
 .badge-accent {
-  color: #a9c4f5;
+  color: var(--accent-text);
   border-color: var(--accent-strong);
   background: var(--accent-bg-dim);
 }
@@ -760,7 +878,7 @@ kbd {
 
 .icon-btn-on {
   background: var(--accent-bg);
-  color: #cfe0ff;
+  color: var(--on-accent);
 }
 
 .viewer-confirm {
@@ -768,8 +886,8 @@ kbd {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  background: rgba(224, 163, 62, 0.12);
-  border-bottom: 1px solid rgba(224, 163, 62, 0.35);
+  background: rgba(var(--warning-rgb), 0.12);
+  border-bottom: 1px solid rgba(var(--warning-rgb), 0.35);
   font-size: 12px;
   color: var(--warning);
 }
@@ -936,7 +1054,7 @@ kbd {
 }
 
 .viewer-markdown a {
-  color: #7aa2f7;
+  color: var(--link);
   text-decoration: none;
 }
 
@@ -1091,7 +1209,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(8, 8, 12, 0.55);
+  background: var(--overlay);
   backdrop-filter: blur(1.5px);
 }
 
@@ -1189,7 +1307,7 @@ kbd {
 .btn-primary {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
-  color: #fff;
+  color: var(--btn-primary-text);
 }
 
 .btn-primary:hover {
@@ -1197,13 +1315,13 @@ kbd {
 }
 
 .btn-danger {
-  background: rgba(224, 85, 85, 0.15);
-  border-color: rgba(224, 85, 85, 0.5);
-  color: #e88b8b;
+  background: rgba(var(--danger-rgb), 0.15);
+  border-color: rgba(var(--danger-rgb), 0.5);
+  color: var(--danger-text);
 }
 
 .btn-danger:hover {
-  background: rgba(224, 85, 85, 0.28);
+  background: rgba(var(--danger-rgb), 0.28);
 }
 
 .btn-small {
@@ -1222,8 +1340,8 @@ kbd {
   gap: 9px;
   padding: 9px 10px;
   border-radius: var(--radius);
-  background: rgba(224, 163, 62, 0.08);
-  border: 1px solid rgba(224, 163, 62, 0.35);
+  background: rgba(var(--warning-rgb), 0.08);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
   font-size: 12px;
   color: var(--warning);
 }
@@ -1625,7 +1743,7 @@ kbd {
 
 .toast-error {
   border-left-color: var(--danger);
-  color: #e8a5a5;
+  color: var(--danger-text-soft);
 }
 
 /* ============================ command palette ============================ */

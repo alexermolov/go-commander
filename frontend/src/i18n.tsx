@@ -41,6 +41,7 @@ const ruStrings = {
   'palette.group.view': 'Просмотр',
   'palette.group.bookmarks': 'Закладки',
   'palette.group.lang': 'Язык',
+  'palette.group.theme': 'Тема',
 
   'cmd.goUp': 'Перейти в родительскую папку',
   'cmd.editPath': 'Перейти к пути…',
@@ -77,6 +78,10 @@ const ruStrings = {
   'cmd.contextMenu': 'Контекстное меню Windows',
   'cmd.langRu': 'Язык: Русский',
   'cmd.langEn': 'Язык: English',
+
+  'theme.slate': 'Тема: Сланец (по умолчанию)',
+  'theme.totalcmd': 'Тема: Total Commander',
+  'theme.midnight': 'Тема: Полночь (OLED)',
 
   'common.cancel': 'Отмена',
   'common.close': 'Закрыть',
@@ -259,6 +264,7 @@ const enStrings: Record<MessageKey, string> = {
   'palette.group.view': 'View',
   'palette.group.bookmarks': 'Bookmarks',
   'palette.group.lang': 'Language',
+  'palette.group.theme': 'Theme',
 
   'cmd.goUp': 'Go to parent folder',
   'cmd.editPath': 'Go to path…',
@@ -295,6 +301,10 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.contextMenu': 'Windows context menu',
   'cmd.langRu': 'Language: Russian',
   'cmd.langEn': 'Language: English',
+
+  'theme.slate': 'Theme: Slate (default)',
+  'theme.totalcmd': 'Theme: Total Commander',
+  'theme.midnight': 'Theme: Midnight (OLED)',
 
   'common.cancel': 'Cancel',
   'common.close': 'Close',
