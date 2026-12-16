@@ -37,6 +37,45 @@ build with `wails build`.
 - `new-codesign-cert.ps1` - generates a throwaway self-signed code signing
   certificate and writes ready-to-use secret values into `%TEMP%` (see below).
 
+## Installation scope (Windows)
+
+The installer is built in one of two scopes, selected at compile time with the
+`INSTALL_SCOPE` define in `installer/project.nsi`:
+
+| `INSTALL_SCOPE` | Output | Install dir | Uninstall entry | Elevation |
+| --- | --- | --- | --- | --- |
+| `user` (default) | `go-commander-amd64-installer.exe` | `%LOCALAPPDATA%\Programs\Go Commander` | `HKCU` | none |
+| `machine` | `go-commander-amd64-installer-machine.exe` | `%PROGRAMFILES64%` | `HKLM` | UAC admin prompt |
+
+`user` is the default because it needs no administrator rights at all, so the
+installer starts without a UAC dialog. It also keeps `RequestExecutionLevel` at
+`user` (`asInvoker`), which makes `wails.setShellContext` register shortcuts and
+file/protocol associations for the current user only.
+
+Note that a per-user install does **not** bypass signature checks: SmartScreen
+(Mark-of-the-Web + reputation), Defender heuristics and the Authenticode status
+of the file are unaffected by the installation scope. Only signing removes those
+warnings.
+
+Build both variants from the same signed binary:
+
+```powershell
+Push-Location build\windows\installer
+makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" project.nsi
+makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" -DINSTALL_SCOPE=machine project.nsi
+Pop-Location
+```
+
+Because a per-user installer runs unelevated, it cannot delete the `HKLM`
+uninstall entry left by an older machine-wide release (0.3.0 and earlier). It
+therefore warns the user to uninstall the old version first instead of silently
+producing a duplicate entry in "Apps & features".
+
+The per-user variant also runs the WebView2 bootstrapper without elevation, so it
+can only provide a per-user runtime copy. On Windows 11 and up-to-date Windows 10
+the runtime ships with Edge anyway, so this rarely matters, but check a clean
+machine if the app fails to start after a per-user install.
+
 ## Code signing (Windows)
 
 Three artifacts are signed with Authenticode: the application binary
@@ -102,6 +141,9 @@ Push-Location build\windows\installer
 makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" project.nsi
 Pop-Location
 ```
+
+This produces the default per-user installer; see [Installation
+scope](#installation-scope-windows) for the all-users variant.
 
 Verify the result with `signtool verify /pa /v <file>`; for a self-signed
 certificate `signtool` reports an untrusted root and

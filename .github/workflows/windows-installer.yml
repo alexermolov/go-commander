@@ -104,17 +104,29 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File build/windows/sign.ps1 build/bin/go-commander.exe
 
-      - name: Build installer with the signed binary
+      - name: Build installers with the signed binary
         shell: pwsh
         run: |
           # The installer embeds the application binary, so it has to be packed
           # after signing. project.nsi signs the installer and the uninstaller
           # through its !finalize / !uninstfinalize hooks.
+          #
+          # Two variants are produced from the same binary: the default per-user
+          # installer (no elevation, %LOCALAPPDATA%) and an all-users one that
+          # installs into Program Files and thus asks for UAC.
           Push-Location build\windows\installer
-          makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" project.nsi
-          Pop-Location
-          if (-not (Test-Path "build/bin/go-commander-amd64-installer.exe")) {
-            throw "NSIS installer was not produced"
+          try {
+            makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" project.nsi
+            makensis "-DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe" -DINSTALL_SCOPE=machine project.nsi
+          } finally {
+            Pop-Location
+          }
+          $installers = @(
+            "build/bin/go-commander-amd64-installer.exe",
+            "build/bin/go-commander-amd64-installer-machine.exe"
+          )
+          foreach ($installer in $installers) {
+            if (-not (Test-Path $installer)) { throw "NSIS installer was not produced: $installer" }
           }
 
       - name: Verify signatures
@@ -123,7 +135,8 @@ jobs:
         run: |
           $files = @(
             "build/bin/go-commander.exe",
-            "build/bin/go-commander-amd64-installer.exe"
+            "build/bin/go-commander-amd64-installer.exe",
+            "build/bin/go-commander-amd64-installer-machine.exe"
           )
           foreach ($file in $files) {
             $signature = Get-AuthenticodeSignature -FilePath $file
@@ -145,6 +158,7 @@ jobs:
         run: |
           $version = "${{ steps.version.outputs.version }}"
           Copy-Item "build/bin/go-commander-amd64-installer.exe" "build/bin/go-commander-$version-windows-amd64-setup.exe"
+          Copy-Item "build/bin/go-commander-amd64-installer-machine.exe" "build/bin/go-commander-$version-windows-amd64-setup-allusers.exe"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -153,7 +167,8 @@ jobs:
           path: |
             build/bin/go-commander.exe
             build/bin/go-commander-amd64-installer.exe
-            build/bin/go-commander-*-windows-amd64-setup.exe
+            build/bin/go-commander-amd64-installer-machine.exe
+            build/bin/go-commander-*-windows-amd64-setup*.exe
           if-no-files-found: error
 
       - name: Publish release
@@ -162,5 +177,6 @@ jobs:
         with:
           files: |
             build/bin/go-commander-${{ steps.version.outputs.version }}-windows-amd64-setup.exe
+            build/bin/go-commander-${{ steps.version.outputs.version }}-windows-amd64-setup-allusers.exe
             build/bin/go-commander.exe
           generate_release_notes: true

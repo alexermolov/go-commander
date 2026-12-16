@@ -28,7 +28,43 @@ Unicode true
 ## !define PRODUCT_EXECUTABLE  "Application.exe"      # Default "${INFO_PROJECTNAME}.exe"
 ## !define UNINST_KEY_NAME     "UninstKeyInRegistry"  # Default "${INFO_COMPANYNAME}${INFO_PRODUCTNAME}"
 ####
-## !define REQUEST_EXECUTION_LEVEL "admin"            # Default "admin"  see also https://nsis.sourceforge.io/Docs/Chapter4.html
+####
+## Installation scope.
+##
+## "user"    - installs into %LOCALAPPDATA%\Programs, registers the uninstall
+##             entry in HKCU and asks for no elevation (no UAC prompt).
+## "machine" - installs into Program Files, registers the uninstall entry in
+##             HKLM and requests administrator rights through UAC.
+##
+## "user" is the default. Override it when repacking:
+##   makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\go-commander.exe -DINSTALL_SCOPE=machine project.nsi
+####
+!ifndef INSTALL_SCOPE
+  !define INSTALL_SCOPE "user"
+!endif
+
+!if "${INSTALL_SCOPE}" == "machine"
+  ## All-users installation: Program Files + HKLM + UAC elevation.
+  !define WAILS_INSTALL_SCOPE "machine"
+  !ifndef REQUEST_EXECUTION_LEVEL
+    !define REQUEST_EXECUTION_LEVEL "admin"
+  !endif
+  !ifndef INSTALLER_NAME_SUFFIX
+    !define INSTALLER_NAME_SUFFIX "-machine"
+  !endif
+!else
+  !if "${INSTALL_SCOPE}" != "user"
+    !error "Unknown INSTALL_SCOPE '${INSTALL_SCOPE}': expected 'user' or 'machine'"
+  !endif
+  ## Per-user installation: %LOCALAPPDATA% + HKCU + no elevation.
+  !define WAILS_INSTALL_SCOPE "user"
+  !ifndef REQUEST_EXECUTION_LEVEL
+    !define REQUEST_EXECUTION_LEVEL "user"
+  !endif
+  !ifndef INSTALLER_NAME_SUFFIX
+    !define INSTALLER_NAME_SUFFIX ""
+  !endif
+!endif
 ####
 ## Include the wails tools
 ####
@@ -75,13 +111,9 @@ ManifestDPIAware true
 !finalize 'powershell -NoProfile -ExecutionPolicy Bypass -File "${CODESIGN_SCRIPT}" "%1"' = 0
 
 Name "${INFO_PRODUCTNAME}"
-OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
-!ifdef WAILS_INSTALL_SCOPE
-  !if "${WAILS_INSTALL_SCOPE}" == "user"
-    InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
-  !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
-  !endif
+OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer${INSTALLER_NAME_SUFFIX}.exe" # Name of the installer's file.
+!if "${INSTALL_SCOPE}" == "user"
+  InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
 !else
   InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
 !endif # Default installing folder ($PROGRAMFILES is Program Files folder).
@@ -89,6 +121,24 @@ ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+
+   !if "${INSTALL_SCOPE}" == "user"
+     ## Releases up to 0.3.0 installed machine-wide and left an HKLM uninstall
+     ## entry, which would make the product appear twice in "Apps & features".
+     ## A per-user installer runs unelevated and cannot delete that key, so it
+     ## only warns the user to remove the old installation first.
+     SetRegView 64
+     ReadRegStr $0 HKLM "${UNINST_KEY}" "UninstallString"
+     ${If} $0 != ""
+       DeleteRegKey HKLM "${UNINST_KEY}" # succeeds only when the installer is elevated
+       ReadRegStr $0 HKLM "${UNINST_KEY}" "UninstallString"
+       ${If} $0 != ""
+         ${IfNot} ${Silent}
+           MessageBox MB_OK|MB_ICONINFORMATION "An older machine-wide installation of ${INFO_PRODUCTNAME} was found. Removing it requires administrator rights.$\r$\n$\r$\nPlease uninstall it from Settings > Apps, then run this installer again."
+         ${EndIf}
+       ${EndIf}
+     ${EndIf}
+   !endif
 FunctionEnd
 
 Section
