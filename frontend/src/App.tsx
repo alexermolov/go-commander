@@ -1024,6 +1024,7 @@ export default function App() {
         startMkdir();
         return;
       case 'F8':
+      case 'Delete':
         e.preventDefault();
         startDelete();
         return;
@@ -1318,7 +1319,7 @@ export default function App() {
       id: 'delete',
       group: t('palette.group.files'),
       label: t('cmd.delete'),
-      shortcut: 'F8',
+      shortcut: 'F8 / Del',
       icon: <Trash2 size={14} />,
       action: startDelete,
     },
@@ -1440,7 +1441,7 @@ export default function App() {
           <kbd>F7</kbd> {t('hotkey.mkdir')}
         </span>
         <span>
-          <kbd>F8</kbd> {t('hotkey.delete')}
+          <kbd>F8</kbd> <kbd>Del</kbd> {t('hotkey.delete')}
         </span>
         <span>
           <kbd>Shift+F10</kbd> {t('hotkey.contextMenu')}
