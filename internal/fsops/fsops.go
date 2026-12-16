@@ -255,7 +255,10 @@ func (ps *progressState) fileDone(file string) {
 	ps.fileCount++
 	ps.p.Files = ps.fileCount
 	ps.p.File = file
-	ps.emit(true)
+	// Throttle like addBytes: bulk operations may touch tens of thousands of
+	// files and emitting an event per file floods the UI. finish() forces the
+	// final state out, so no update is lost.
+	ps.emit(false)
 }
 
 func (ps *progressState) finish(err error) {
@@ -538,11 +541,18 @@ func (m *Manager) Delete(req DeleteRequest) ([]string, error) {
 	ctx, cancel := m.track(req.OpID)
 	defer m.untrack(req.OpID, cancel)
 
-	// Pre-scan to report accurate file and byte progress.
+	// Pre-scan to report accurate file and byte progress. Per-path counts are
+	// kept so the recycle branch can advance the bar between batches.
+	type treeCount struct {
+		files int
+		bytes int64
+	}
+	counts := make([]treeCount, len(req.Paths))
 	var total int64
 	var totalFiles int
-	for _, p := range req.Paths {
+	for i, p := range req.Paths {
 		files, bytes := countTree(p)
+		counts[i] = treeCount{files: files, bytes: bytes}
 		totalFiles += files
 		total += bytes
 	}
@@ -553,11 +563,32 @@ func (m *Manager) Delete(req DeleteRequest) ([]string, error) {
 	var err error
 	var skipped []string
 	if req.Recycle {
-		if err = recycle(req.Paths); err == nil {
-			ps.p.Done = ps.p.Total
-			ps.p.Files = ps.p.TotalFs
-			ps.p.File = ""
+		// SHFileOperation is a single blocking call with no progress callback, so
+		// sending everything at once leaves the bar at 0 until it completes.
+		// Recycling in batches lets us advance progress after each batch.
+		const recycleBatch = 64
+		for i := 0; i < len(req.Paths); i += recycleBatch {
+			if cerr := ctx.Err(); cerr != nil {
+				err = cerr
+				break
+			}
+			end := i + recycleBatch
+			if end > len(req.Paths) {
+				end = len(req.Paths)
+			}
+			if rerr := recycle(req.Paths[i:end]); rerr != nil {
+				err = rerr
+				break
+			}
+			for _, c := range counts[i:end] {
+				ps.p.Done += c.bytes
+				ps.fileCount += c.files
+			}
+			ps.p.Files = ps.fileCount
+			ps.p.File = req.Paths[end-1]
+			ps.emit(false)
 		}
+		ps.p.File = ""
 	} else {
 		decide := req.OnError
 		if decide == nil {
