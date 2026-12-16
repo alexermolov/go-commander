@@ -17,6 +17,9 @@ import type {
   RenamePair,
   RunRequest,
   SplitInfo,
+  TerminalExitEvent,
+  TerminalOutput,
+  TerminalStartResult,
   TextResult,
 } from './types';
 
@@ -35,6 +38,7 @@ declare global {
         Ops: Record<string, AnyFn>;
         Viewer: Record<string, AnyFn>;
         ConfigService: Record<string, AnyFn>;
+        Terminal: Record<string, AnyFn>;
       };
     };
     runtime?: Runtime;
@@ -83,6 +87,13 @@ export const api = {
 
   loadConfig: () => bindings().ConfigService.Load() as Promise<AppConfig>,
   saveConfig: (cfg: AppConfig) => bindings().ConfigService.Save(cfg) as Promise<string>,
+
+  termStart: (dir: string, cols: number, rows: number) =>
+    bindings().Terminal.Start(dir, cols, rows) as Promise<TerminalStartResult>,
+  termWrite: (data: string) => bindings().Terminal.Write(data) as Promise<boolean>,
+  termResize: (cols: number, rows: number) =>
+    bindings().Terminal.Resize(cols, rows) as Promise<boolean>,
+  termStop: () => bindings().Terminal.Stop() as Promise<boolean>,
 };
 
 // onProgress subscribes to operation progress events and returns an unsubscribe fn.
@@ -126,5 +137,27 @@ export function onFindDone(cb: (done: FindDone) => void): () => void {
   }
   return rt.EventsOn('find:done', (...args: unknown[]) => {
     cb(args[0] as FindDone);
+  });
+}
+
+// onTermOutput receives chunks of shell output (base64-encoded bytes).
+export function onTermOutput(cb: (out: TerminalOutput) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('term:output', (...args: unknown[]) => {
+    cb(args[0] as TerminalOutput);
+  });
+}
+
+// onTermExit receives the end of a shell session.
+export function onTermExit(cb: (e: TerminalExitEvent) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('term:exit', (...args: unknown[]) => {
+    cb(args[0] as TerminalExitEvent);
   });
 }

@@ -32,6 +32,7 @@
   --danger-text: #e88b8b;
   --danger-text-soft: #e8a5a5;
   --viewer-bg: #282c34;
+  --term-bg: #1b1b20;
   --link: #7aa2f7;
   --overlay: rgba(8, 8, 12, 0.55);
   --icon-dir: #e5b95c;
@@ -80,6 +81,7 @@
   --danger-text: #ffb0b0;
   --danger-text-soft: #ffc4c4;
   --viewer-bg: #000055;
+  --term-bg: #000040;
   --link: #7fe0ff;
   --overlay: rgba(0, 0, 40, 0.6);
   --icon-dir: #ffff5f;
@@ -124,6 +126,7 @@
   --danger-text: #ffa0a0;
   --danger-text-soft: #ffc0c0;
   --viewer-bg: #0b0b0d;
+  --term-bg: #050506;
   --link: #ffc470;
   --overlay: rgba(0, 0, 0, 0.7);
   --icon-dir: #ffcf5c;
@@ -286,6 +289,110 @@ kbd {
 .cmdk-btn kbd {
   font-size: 9.5px;
   line-height: 13px;
+}
+
+/* ============================ terminal ============================ */
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: 260px;
+  min-height: 90px;
+  max-height: 70vh;
+  resize: vertical;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  background: var(--term-bg);
+}
+
+.terminal-hidden {
+  display: none;
+}
+
+.terminal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+.terminal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: 0 0 auto;
+}
+
+.terminal-icon {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.terminal-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
+  color: var(--text);
+}
+
+.terminal-shell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.terminal-spacer {
+  flex: 1;
+}
+
+.terminal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.terminal-btn:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.terminal-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 2px 2px 6px;
+}
+
+.terminal-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.terminal-host .xterm {
+  height: 100%;
+}
+
+.terminal-host .xterm-viewport {
+  background-color: transparent !important;
 }
 
 /* ============================ panel ============================ */

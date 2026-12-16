@@ -17,6 +17,7 @@ func main() {
 	opsSvc := NewOps()
 	viewerSvc := &Viewer{}
 	configSvc := &ConfigService{}
+	terminalSvc := &Terminal{}
 
 	err := wails.Run(&options.App{
 		Title:     "Go Commander",
@@ -33,12 +34,14 @@ func main() {
 			opsSvc.startup(ctx)
 			viewerSvc.startup(ctx)
 			configSvc.startup(ctx)
+			terminalSvc.startup(ctx)
 		},
 		Bind: []interface{}{
 			fsSvc,
 			opsSvc,
 			viewerSvc,
 			configSvc,
+			terminalSvc,
 		},
 	})
 	if err != nil {

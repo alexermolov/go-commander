@@ -4,6 +4,7 @@ import { useI18n } from './i18n';
 import { THEMES, applyTheme, detectTheme, persistTheme } from './theme';
 import type { Theme } from './theme';
 import Panel from './components/Panel';
+import TerminalPanel from './components/TerminalPanel';
 import Viewer from './components/Viewer';
 import Finder from './components/Finder';
 import { BulkRenameDialog, CopyMoveDialog, ArchiveDialog, DeleteDialog, PromptDialog } from './components/dialogs';
@@ -35,6 +36,7 @@ import {
   Scissors,
   Search,
   Star,
+  Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
@@ -196,6 +198,8 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
   const [finderFocus, setFinderFocus] = useState(0);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalTick, setTerminalTick] = useState(0);
   const [booted, setBooted] = useState(false);
   const [pathEditTick, setPathEditTick] = useState(0);
   const [toasts, addToast] = useToastState();
@@ -829,11 +833,74 @@ export default function App() {
     addBookmark({ id: uid(), label: baseName(tab.path) || tab.path, path: tab.path });
   }, [addBookmark, tab.path]);
 
+  // -------------------------------------------------------------- terminal
+
+  // cursorDir is the real directory the terminal should start in: the folder
+  // under the cursor, or the current folder for files and inside archives.
+  const cursorDir = useCallback(
+    (s: Side) => {
+      const panel = panels[s];
+      const current = activeTabOf(panel);
+      if (!current) {
+        return '';
+      }
+      const host = hostDirOf(current.path);
+      if (host) {
+        return host;
+      }
+      const entry = rowsFor(panel)[current.cursor]?.entry;
+      if (entry?.isDir) {
+        return joinPath(current.path, entry.name);
+      }
+      return current.path;
+    },
+    [panels],
+  );
+
+  const focusActivePanel = useCallback((s: Side) => {
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(`.panel[data-side="${s}"] .panel-body`)?.focus();
+    });
+  }, []);
+
+  const closeTerminal = useCallback(() => {
+    setTerminalOpen(false);
+    focusActivePanel(side);
+  }, [focusActivePanel, side]);
+
+  const toggleTerminal = useCallback(() => {
+    if (terminalOpen) {
+      closeTerminal();
+    } else {
+      setTerminalOpen(true);
+    }
+  }, [closeTerminal, terminalOpen]);
+
+  const terminalHere = useCallback(() => {
+    setTerminalTick((x) => x + 1);
+    setTerminalOpen(true);
+  }, []);
+
   // -------------------------------------------------------- keyboard core
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (viewer || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen) {
       return; // overlays own their keys
+    }
+    // Ctrl+` toggles the embedded terminal. The backtick key is also matched by
+    // its physical code and by the Russian "ё" so any layout works.
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      (e.code === 'Backquote' || e.key === '`' || e.key === '~' || e.key === 'ё' || e.key === 'Ё')
+    ) {
+      e.preventDefault();
+      toggleTerminal();
+      return;
+    }
+    // While the terminal is focused it owns every other key: the shell handles
+    // typing, Escape, function keys and so on.
+    if (terminalOpen && (e.target as HTMLElement | null)?.closest('.terminal-panel')) {
+      return;
     }
     const target = e.target as HTMLElement | null;
     if (target?.dataset.pathInput === 'true') {
@@ -1332,6 +1399,22 @@ export default function App() {
       action: openCursorContextMenu,
     },
     {
+      id: 'toggle-terminal',
+      group: t('palette.group.view'),
+      label: t('cmd.toggleTerminal'),
+      shortcut: 'Ctrl+`',
+      icon: <TerminalIcon size={14} />,
+      hint: terminalOpen ? t('palette.current') : undefined,
+      action: toggleTerminal,
+    },
+    {
+      id: 'terminal-here',
+      group: t('palette.group.view'),
+      label: t('cmd.terminalHere'),
+      icon: <TerminalIcon size={14} />,
+      action: terminalHere,
+    },
+    {
       id: 'select-all',
       group: t('palette.group.files'),
       label: t('cmd.selectAll'),
@@ -1424,6 +1507,14 @@ export default function App() {
         {renderPanel('right')}
       </main>
 
+      <TerminalPanel
+        open={terminalOpen}
+        cwd={cursorDir(side)}
+        restartTick={terminalTick}
+        onClose={closeTerminal}
+        onToast={addToast}
+      />
+
       <footer className="hotkey-bar">
         <span>
           <kbd>F3</kbd> {t('hotkey.view')}
@@ -1451,6 +1542,9 @@ export default function App() {
         </span>
         <span>
           <kbd>Ctrl+T</kbd> {t('hotkey.tab')}
+        </span>
+        <span>
+          <kbd>Ctrl+`</kbd> {t('hotkey.terminal')}
         </span>
         <span className="hotkey-spacer" />
         <span className="hotkey-note">{t('hotkey.note')}</span>

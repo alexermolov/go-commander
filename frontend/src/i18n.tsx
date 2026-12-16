@@ -78,6 +78,8 @@ const ruStrings = {
   'cmd.contextMenu': 'Контекстное меню Windows',
   'cmd.langRu': 'Язык: Русский',
   'cmd.langEn': 'Язык: English',
+  'cmd.toggleTerminal': 'Показать или скрыть терминал',
+  'cmd.terminalHere': 'Терминал в текущей папке',
 
   'theme.slate': 'Тема: Сланец (по умолчанию)',
   'theme.totalcmd': 'Тема: Total Commander',
@@ -138,7 +140,13 @@ const ruStrings = {
   'hotkey.bookmarks': 'Закладки',
   'hotkey.tab': 'Вкладка',
   'hotkey.contextMenu': 'Меню',
+  'hotkey.terminal': 'Терминал',
   'hotkey.note': 'Enter — открыть · Backspace — вверх · Insert — выделить',
+
+  'terminal.title': 'Терминал',
+  'terminal.close': 'Закрыть терминал (Ctrl+`)',
+  'terminal.restart': 'Перезапустить оболочку в текущей папке',
+  'terminal.exited': 'Оболочка завершена',
 
   'panel.closeTab': 'Закрыть вкладку',
   'panel.newTab': 'Новая вкладка (Ctrl+T)',
@@ -303,6 +311,8 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.contextMenu': 'Windows context menu',
   'cmd.langRu': 'Language: Russian',
   'cmd.langEn': 'Language: English',
+  'cmd.toggleTerminal': 'Show or hide the terminal',
+  'cmd.terminalHere': 'Terminal in the current folder',
 
   'theme.slate': 'Theme: Slate (default)',
   'theme.totalcmd': 'Theme: Total Commander',
@@ -363,7 +373,13 @@ const enStrings: Record<MessageKey, string> = {
   'hotkey.bookmarks': 'Bookmarks',
   'hotkey.tab': 'Tab',
   'hotkey.contextMenu': 'Menu',
+  'hotkey.terminal': 'Terminal',
   'hotkey.note': 'Enter — open · Backspace — up · Insert — select',
+
+  'terminal.title': 'Terminal',
+  'terminal.close': 'Close terminal (Ctrl+`)',
+  'terminal.restart': 'Restart the shell in the current folder',
+  'terminal.exited': 'Shell exited',
 
   'panel.closeTab': 'Close tab',
   'panel.newTab': 'New tab (Ctrl+T)',

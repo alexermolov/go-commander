@@ -98,6 +98,23 @@ export interface FoundEntry extends Entry {
   path: string;
 }
 
+export interface TerminalStartResult {
+  sessionId: number;
+  shell: string;
+  dir: string;
+  error?: string;
+}
+
+export interface TerminalOutput {
+  sessionId: number;
+  data: string; // base64-encoded bytes
+}
+
+export interface TerminalExitEvent {
+  sessionId: number;
+  error?: string;
+}
+
 export interface FindStartResult {
   searchId: string;
   error?: string;
