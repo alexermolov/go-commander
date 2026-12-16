@@ -121,7 +121,7 @@ export interface TextResult {
   size: number;
   truncated: boolean;
   binary: boolean;
-  kind: 'text' | 'binary' | 'image';
+  kind: 'text' | 'binary' | 'image' | 'pdf';
   mime?: string;
 }
 

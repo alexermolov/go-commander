@@ -33,8 +33,8 @@ type ReadRequest struct {
 	Limit int64  `json:"limit"`
 }
 
-// Read loads file content with encoding detection. Images are returned as a
-// base64 data URL so the viewer can display them; this also works for images
+// Read loads file content with encoding detection. Images and PDFs are returned
+// as base64 data URLs so the viewer can render them; this also works for files
 // that live inside archives.
 func (s *Viewer) Read(req ReadRequest) (textview.Result, error) {
 	rc, info, err := vfs.OpenFile(s.context(), req.Path)
@@ -50,6 +50,9 @@ func (s *Viewer) Read(req ReadRequest) (textview.Result, error) {
 	if mime, ok := textview.SniffImage(probe); ok {
 		return readImage(br, info, mime)
 	}
+	if textview.SniffPDF(probe) {
+		return readDocument(br, info, "application/pdf")
+	}
 
 	res, err := textview.Read(br, info.Size(), req.Limit)
 	if err != nil {
@@ -63,6 +66,11 @@ func (s *Viewer) Read(req ReadRequest) (textview.Result, error) {
 // open them with the system application instead.
 const imageInlineLimit = 64 << 20 // 64 MiB
 
+// documentInlineLimit caps documents (PDF) streamed to the viewer as a data
+// URL. Base64 inflates the payload by ~33%, so this stays well below the image
+// cap; larger documents are reported without content for external opening.
+const documentInlineLimit = 50 << 20 // 50 MiB
+
 func readImage(r io.Reader, info fs.FileInfo, mime string) (textview.Result, error) {
 	res := textview.Result{Kind: "image", Mime: mime, Size: info.Size()}
 	if info.Size() > imageInlineLimit {
@@ -70,6 +78,20 @@ func readImage(r io.Reader, info fs.FileInfo, mime string) (textview.Result, err
 		return res, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(r, imageInlineLimit+1))
+	if err != nil {
+		return textview.Result{}, err
+	}
+	res.Content = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	return res, nil
+}
+
+func readDocument(r io.Reader, info fs.FileInfo, mime string) (textview.Result, error) {
+	res := textview.Result{Kind: "pdf", Mime: mime, Size: info.Size()}
+	if info.Size() > documentInlineLimit {
+		res.Truncated = true
+		return res, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r, documentInlineLimit+1))
 	if err != nil {
 		return textview.Result{}, err
 	}

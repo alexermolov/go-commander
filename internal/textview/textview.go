@@ -22,8 +22,9 @@ type Result struct {
 	Size      int64  `json:"size"`
 	Truncated bool   `json:"truncated"`
 	Binary    bool   `json:"binary"`
-	// Kind is "text", "binary" or "image" and tells the UI how to render
-	// Content. Images carry a data URL in Content and a MIME type in Mime.
+	// Kind is "text", "binary", "image" or "pdf" and tells the UI how to
+	// render Content. Images and PDFs carry a data URL in Content and a MIME
+	// type in Mime.
 	Kind string `json:"kind"`
 	Mime string `json:"mime,omitempty"`
 }

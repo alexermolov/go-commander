@@ -996,6 +996,28 @@ kbd {
   text-align: center;
 }
 
+/* PDF viewer */
+.viewer-pdf-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+.viewer-pdf {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.pdf-page {
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+
 /* Markdown preview */
 .viewer-markdown {
   position: absolute;

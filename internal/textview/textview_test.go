@@ -93,6 +93,24 @@ func TestTruncatedMidRune(t *testing.T) {
 	}
 }
 
+func TestSniffPDF(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"header", []byte("%PDF-1.7\n..."), true},
+		{"leading junk", append(bytes.Repeat([]byte(" "), 20), []byte("%PDF-1.4")...), true},
+		{"plain text", []byte("just some text"), false},
+		{"png", []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, false},
+	}
+	for _, tc := range cases {
+		if got := SniffPDF(tc.data); got != tc.want {
+			t.Errorf("%s: SniffPDF = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestHexDumpFormat(t *testing.T) {
 	dump := hexDump([]byte("Hello, World!"))
 	lines := strings.Split(strings.TrimSpace(dump), "\n")

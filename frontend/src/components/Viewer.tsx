@@ -27,6 +27,10 @@ import type { TextResult, ViewerState } from '../types';
 import { useI18n } from '../i18n';
 import { formatSize } from '../utils';
 import MarkdownView from './Markdown';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface Props {
   state: ViewerState;
@@ -265,6 +269,127 @@ function ImageView({ src, alt }: { src: string; alt: string }) {
   );
 }
 
+// pdfAssetUrl resolves a bundled pdf.js resource directory (cmaps, standard
+// fonts) relative to the app root, where vite-plugin-static-copy puts them.
+function pdfAssetUrl(sub: string): string {
+  return new URL(`pdfjs/${sub}/`, document.baseURI).href;
+}
+
+// dataUrlToBytes decodes a base64 data URL into the raw bytes pdf.js expects.
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',');
+  const binary = atob(comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+// PdfView renders a PDF document (carried as a data URL) page by page onto
+// canvases with pdf.js. Pages are stacked vertically and scaled to the
+// container width; they are redrawn when the window is resized.
+function PdfView({ src, alt }: { src: string; alt: string }) {
+  const { t } = useI18n();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) {
+      return;
+    }
+    let cancelled = false;
+    let doc: pdfjsLib.PDFDocumentProxy | null = null;
+    let token = 0;
+
+    const draw = async () => {
+      if (!doc) {
+        return;
+      }
+      const mine = ++token;
+      const width = container.clientWidth || 800;
+      const dpr = window.devicePixelRatio || 1;
+      container.replaceChildren();
+      for (let i = 1; i <= doc.numPages; i += 1) {
+        if (cancelled || mine !== token) {
+          return;
+        }
+        const page = await doc.getPage(i);
+        const base = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: width / base.width });
+        const canvas = document.createElement('canvas');
+        canvas.className = 'pdf-page';
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          continue;
+        }
+        container.appendChild(canvas);
+        await page.render({
+          canvasContext: ctx,
+          viewport,
+          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+        }).promise;
+      }
+    };
+
+    setLoading(true);
+    setError('');
+    pdfjsLib
+      .getDocument({
+        data: dataUrlToBytes(src),
+        cMapUrl: pdfAssetUrl('cmaps'),
+        cMapPacked: true,
+        standardFontDataUrl: pdfAssetUrl('standard_fonts'),
+      })
+      .promise.then((pdf) => {
+        if (cancelled) {
+          void pdf.destroy();
+          return;
+        }
+        doc = pdf;
+        return draw().finally(() => {
+          if (!cancelled) {
+            setLoading(false);
+          }
+        });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+          setLoading(false);
+        }
+      });
+
+    let timer: number | undefined;
+    const onResize = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void draw(), 200);
+    };
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', onResize);
+      void doc?.destroy();
+    };
+  }, [src]);
+
+  return (
+    <div className="viewer-pdf-wrap">
+      <div className="viewer-pdf" ref={containerRef} aria-label={alt} />
+      {loading && !error ? <div className="viewer-loading">{t('viewer.loading')}</div> : null}
+      {error ? <div className="viewer-error">{error}</div> : null}
+    </div>
+  );
+}
+
 export default function Viewer({ state, onClose, onToast }: Props) {
   const { t, tn } = useI18n();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -286,9 +411,10 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   const isMarkdown = MARKDOWN_EXT.test(state.name);
   const [mdPreview, setMdPreview] = useState(isMarkdown);
   const isImage = meta?.kind === 'image';
+  const isPdf = meta?.kind === 'pdf';
   const showPreview = isMarkdown && !edit && mdPreview && !isImage && !meta?.binary;
 
-  const editable = edit && !state.virtual && !meta?.binary && !isImage;
+  const editable = edit && !state.virtual && !meta?.binary && !isImage && !isPdf;
 
   // Reset the markdown preview toggle when switching files.
   useEffect(() => {
@@ -321,7 +447,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   // Create the editor once content arrives.
   useEffect(() => {
     const parent = mountRef.current;
-    if (!parent || !meta || isImage || showPreview) {
+    if (!parent || !meta || isImage || isPdf || showPreview) {
       return;
     }
     viewRef.current?.destroy();
@@ -464,7 +590,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   }, [confirmClose]);
 
   const toggleEdit = useCallback(() => {
-    if (isImage) {
+    if (isImage || isPdf) {
       return;
     }
     if (state.virtual) {
@@ -477,7 +603,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     }
     setEdit((e) => !e);
     viewRef.current?.focus();
-  }, [isImage, meta?.binary, onToast, state.virtual, t]);
+  }, [isImage, isPdf, meta?.binary, onToast, state.virtual, t]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const key = e.key;
@@ -536,7 +662,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           {meta ? (
             <>
               <span className="badge">{formatSize(meta.size)}</span>
-              {isImage ? (
+              {isImage || isPdf ? (
                 <span className="badge">{meta.mime ?? t('viewer.badgeImage')}</span>
               ) : (
                 <span className="badge">{meta.encoding}</span>
@@ -562,7 +688,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           aria-label={t('viewer.actions')}
           onKeyDown={buttonRowKeys(actionsRef)}
         >
-          {isImage ? (
+          {isImage || isPdf ? (
             <button
               className="icon-btn"
               onClick={openExternal}
@@ -662,7 +788,18 @@ export default function Viewer({ state, onClose, onToast }: Props) {
       <div className="viewer-body">
         {error ? <div className="viewer-error">{error}</div> : null}
         {!error && !meta ? <div className="viewer-loading">{t('viewer.loading')}</div> : null}
-        {isImage ? (
+        {isPdf ? (
+          meta && meta.content ? (
+            <PdfView src={meta.content} alt={state.name} />
+          ) : (
+            <div className="viewer-image-toolarge">
+              <p>{t('viewer.pdfTooLarge')}</p>
+              <button className="btn" onClick={openExternal}>
+                {t('viewer.openExternal')}
+              </button>
+            </div>
+          )
+        ) : isImage ? (
           meta && meta.content ? (
             <ImageView src={meta.content} alt={state.name} />
           ) : (
@@ -685,6 +822,8 @@ export default function Viewer({ state, onClose, onToast }: Props) {
       <footer className="viewer-footer">
         {isImage ? (
           <span className="viewer-hint">{t('viewer.imageHint')}</span>
+        ) : isPdf ? (
+          <span className="viewer-hint">{t('viewer.pdfHint')}</span>
         ) : showPreview ? (
           <span className="viewer-hint">{t('viewer.previewHint')}</span>
         ) : (
