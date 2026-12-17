@@ -90,6 +90,7 @@ const ruStrings = {
   'cmd.selectForCompare': 'Выбрать для сравнения',
   'cmd.compareForSelected': 'Сравнить с выбранным',
   'cmd.syncDirs': 'Синхронизировать каталоги (новые/более новые)',
+  'cmd.compareDirs': 'Сравнить каталоги',
 
   'theme.slate': 'Тема: Сланец (по умолчанию)',
   'theme.totalcmd': 'Тема: Total Commander',
@@ -388,6 +389,7 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.selectForCompare': 'Select for compare',
   'cmd.compareForSelected': 'Compare for selected',
   'cmd.syncDirs': 'Sync directories (newer only)',
+  'cmd.compareDirs': 'Compare directories',
 
   'theme.slate': 'Theme: Slate (default)',
   'theme.totalcmd': 'Theme: Total Commander',

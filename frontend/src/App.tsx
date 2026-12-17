@@ -67,6 +67,7 @@ export default function App() {
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [diff, setDiff] = useState<DiffState | null>(null);
   const [compareFile, setCompareFile] = useState<{ path: string; name: string } | null>(null);
+  const [dirCompare, setDirCompare] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -1187,7 +1188,7 @@ export default function App() {
   }, [leftEntriesForDiff, rightEntriesForDiff]);
 
   const leftDiffMap = useMemo(() => {
-    if (!dirDiff) {
+    if (!dirCompare || !dirDiff) {
       return undefined;
     }
     const map: Record<string, string> = {};
@@ -1196,10 +1197,10 @@ export default function App() {
     dirDiff.rightNewer.forEach((n) => (map[n] = 'older'));
     dirDiff.different.forEach((n) => (map[n] = 'diff'));
     return map;
-  }, [dirDiff]);
+  }, [dirCompare, dirDiff]);
 
   const rightDiffMap = useMemo(() => {
-    if (!dirDiff) {
+    if (!dirCompare || !dirDiff) {
       return undefined;
     }
     const map: Record<string, string> = {};
@@ -1208,7 +1209,7 @@ export default function App() {
     dirDiff.leftNewer.forEach((n) => (map[n] = 'older'));
     dirDiff.different.forEach((n) => (map[n] = 'diff'));
     return map;
-  }, [dirDiff]);
+  }, [dirCompare, dirDiff]);
 
   const renderPanel = (s: Side) => {
     const panel = panels[s];
@@ -1294,6 +1295,7 @@ export default function App() {
     selectForCompare: startSelectForCompare,
     compareForSelected: startCompareForSelected,
     syncDirs: startSync,
+    toggleDirCompare: () => setDirCompare((v) => !v),
   };
 
   const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);
