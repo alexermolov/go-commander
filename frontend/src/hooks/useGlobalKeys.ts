@@ -46,6 +46,9 @@ export interface GlobalKeyActions {
   setFilter: (side: Side, value: string) => void;
   calcSize: (side: Side, allSelected: boolean) => void;
   toggleHidden: (side: Side) => void;
+  clipboardCopy: () => void;
+  clipboardCut: () => void;
+  clipboardPaste: () => void;
 }
 
 export interface GlobalKeyOptions {
@@ -105,6 +108,10 @@ export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
   if (inInput && !isFunctionKey && !hasMod) {
     return; // let the filter input handle typing
   }
+  // While editing text let the browser handle Ctrl+C/X/V/A.
+  if (inInput && e.ctrlKey && (e.key === 'c' || e.key === 'C' || e.key === 'x' || e.key === 'X' || e.key === 'v' || e.key === 'V' || e.key === 'a' || e.key === 'A')) {
+    return;
+  }
 
   const tab = activeTabOf(o.panels[o.side]);
   const rows = rowsFor(o.panels[o.side]);
@@ -133,6 +140,21 @@ export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
   if (ctrl && e.shiftKey && (e.key === 'c' || e.key === 'C')) {
     e.preventDefault();
     a.copyPath();
+    return;
+  }
+  if (ctrl && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+    e.preventDefault();
+    a.clipboardCopy();
+    return;
+  }
+  if (ctrl && !e.shiftKey && (e.key === 'x' || e.key === 'X')) {
+    e.preventDefault();
+    a.clipboardCut();
+    return;
+  }
+  if (ctrl && !e.shiftKey && (e.key === 'v' || e.key === 'V')) {
+    e.preventDefault();
+    a.clipboardPaste();
     return;
   }
   if (e.key === 'Tab' && !ctrl) {

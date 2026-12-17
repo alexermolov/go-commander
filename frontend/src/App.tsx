@@ -81,6 +81,7 @@ export default function App() {
   const [toasts, addToast] = useToastState();
   const { t, lang, setLang } = useI18n();
   const [theme, setTheme] = useState<Theme>(() => detectTheme());
+  const [fileClipboard, setFileClipboard] = useState<{ paths: string[]; op: 'copy' | 'move' } | null>(null);
 
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
@@ -732,6 +733,78 @@ export default function App() {
     [addToast, selectedPaths, t],
   );
 
+  const clipboardCopy = useCallback(() => {
+    const paths = selectedPaths();
+    if (paths.length === 0) {
+      return;
+    }
+    setFileClipboard({ paths, op: 'copy' });
+    addToast(t('toast.copied', { n: formatCount(paths.length) }), 'info');
+  }, [selectedPaths, addToast, t]);
+
+  const clipboardCut = useCallback(() => {
+    const paths = selectedPaths();
+    if (paths.length === 0) {
+      return;
+    }
+    if (paths.some((p) => isVirtualPath(p))) {
+      addToast(t('toast.moveFromArchive'), 'error');
+      return;
+    }
+    setFileClipboard({ paths, op: 'move' });
+    addToast(t('toast.cut', { n: formatCount(paths.length) }), 'info');
+  }, [selectedPaths, addToast, t]);
+
+  const clipboardPaste = useCallback(async () => {
+    if (!fileClipboard || fileClipboard.paths.length === 0) {
+      addToast(t('toast.clipboardEmpty'), 'info');
+      return;
+    }
+    const tab = activeTabOf(panels[side]);
+    if (!tab) {
+      return;
+    }
+    if (isVirtualPath(tab.path)) {
+      addToast(t('toast.cannotPasteToVirtual'), 'error');
+      return;
+    }
+    if (fileClipboard.op === 'move' && fileClipboard.paths.some((p) => isVirtualPath(p))) {
+      addToast(t('toast.moveFromArchive'), 'error');
+      return;
+    }
+    const opId = uid();
+    const res = await api.run({
+      opId,
+      op: fileClipboard.op,
+      sources: fileClipboard.paths,
+      destDir: tab.path,
+      mode: 'ask',
+    });
+    if (res.ok) {
+      const skipped = res.skipped?.length ?? 0;
+      const n = fileClipboard.paths.length;
+      if (skipped > 0) {
+        addToast(
+          t('toast.opDoneSkipped', {
+            op: t(fileClipboard.op === 'copy' ? 'op.copy.verb' : 'op.move.verb'),
+            n: formatCount(skipped),
+          }),
+          'info',
+        );
+      } else {
+        addToast(t('toast.pasted', { n: formatCount(n) }), 'info');
+      }
+      if (fileClipboard.op === 'move') {
+        setFileClipboard(null);
+      }
+      refreshBoth();
+    } else if (res.canceled) {
+      addToast(t('dialog.canceled'), 'info');
+    } else {
+      addToast(res.error ?? t('toast.clipboardPasteFailed'), 'error');
+    }
+  }, [fileClipboard, panels, side, addToast, t, refreshBoth]);
+
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
       mutate(s, (t) => ({
@@ -993,6 +1066,9 @@ export default function App() {
       startProperties,
       copyPath: () => void copyPaths(false),
       setFilter,
+      clipboardCopy,
+      clipboardCut,
+      clipboardPaste,
     },
   });
 
