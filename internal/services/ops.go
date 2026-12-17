@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"go-commander/internal/fsops"
 )
@@ -16,11 +17,16 @@ type Ops struct {
 
 	mu      sync.Mutex
 	pending map[string]chan string // opID -> channel awaiting an error decision
+	// conflicts maps an opID to the channel awaiting a conflict decision.
+	conflicts map[string]chan copyConflictResponse
 }
 
 // NewOps creates the operations service.
 func NewOps() *Ops {
-	o := &Ops{pending: make(map[string]chan string)}
+	o := &Ops{
+		pending:   make(map[string]chan string),
+		conflicts: make(map[string]chan copyConflictResponse),
+	}
 	o.mgr = fsops.NewManager(func(p fsops.Progress) {
 		o.emit("op:progress", p)
 	})
@@ -72,6 +78,9 @@ func (s *Ops) Run(req RunRequest) OpResult {
 		OnError: func(ctx context.Context, path string, err error) fsops.CopyChoice {
 			return s.promptCopyError(ctx, req.OpID, path, err)
 		},
+		OnConflict: func(ctx context.Context, info fsops.ConflictInfo) fsops.ConflictChoice {
+			return s.promptCopyConflict(ctx, req.OpID, info)
+		},
 	})
 	res := resultFromErr(err)
 	res.Skipped = skipped
@@ -119,6 +128,18 @@ type CopyErrorEvent struct {
 	OpID  string `json:"opId"`
 	Path  string `json:"path"`
 	Error string `json:"error"`
+}
+
+// CopyConflictEvent is emitted when a copy/move/extract target already exists and
+// the user must decide how to resolve it. Times are unix milliseconds (0 when
+// unknown) so the frontend can compare size and date.
+type CopyConflictEvent struct {
+	OpID          string `json:"opId"`
+	Path          string `json:"path"`
+	SourceSize    int64  `json:"sourceSize"`
+	SourceModTime int64  `json:"sourceModTime"`
+	DestSize      int64  `json:"destSize"`
+	DestModTime   int64  `json:"destModTime"`
 }
 
 // promptBlocking emits event and blocks until the frontend responds through
@@ -184,6 +205,74 @@ func (s *Ops) promptCopyError(ctx context.Context, opID, path string, err error)
 	}
 }
 
+// copyConflictResponse is the user's decision delivered by ResolveCopyConflict.
+type copyConflictResponse struct {
+	choice  string
+	newName string
+}
+
+// promptCopyConflict emits a conflict event and blocks until the frontend
+// responds through ResolveCopyConflict. It aborts when there is no UI or the
+// operation is cancelled.
+func (s *Ops) promptCopyConflict(ctx context.Context, opID string, info fsops.ConflictInfo) fsops.ConflictChoice {
+	if s.ctx == nil || opID == "" {
+		return fsops.ConflictChoice{Action: fsops.ConflictAbort}
+	}
+	ch := make(chan copyConflictResponse, 1)
+	s.mu.Lock()
+	s.conflicts[opID] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conflicts, opID)
+		s.mu.Unlock()
+	}()
+	s.emit("op:copyConflict", CopyConflictEvent{
+		OpID:          opID,
+		Path:          info.Path,
+		SourceSize:    info.SourceSize,
+		SourceModTime: unixMillis(info.SourceModTime),
+		DestSize:      info.DestSize,
+		DestModTime:   unixMillis(info.DestModTime),
+	})
+	select {
+	case resp := <-ch:
+		return conflictChoiceFromResponse(resp)
+	case <-ctx.Done():
+		return fsops.ConflictChoice{Action: fsops.ConflictAbort}
+	}
+}
+
+// conflictChoiceFromResponse maps a frontend decision to a ConflictChoice.
+func conflictChoiceFromResponse(resp copyConflictResponse) fsops.ConflictChoice {
+	switch resp.choice {
+	case "overwrite":
+		return fsops.ConflictChoice{Action: fsops.ConflictOverwrite}
+	case "overwriteall":
+		return fsops.ConflictChoice{Action: fsops.ConflictOverwriteAll}
+	case "skip":
+		return fsops.ConflictChoice{Action: fsops.ConflictSkip}
+	case "skipall":
+		return fsops.ConflictChoice{Action: fsops.ConflictSkipAll}
+	case "rename":
+		return fsops.ConflictChoice{Action: fsops.ConflictRename, NewName: resp.newName}
+	case "keepnewer":
+		return fsops.ConflictChoice{Action: fsops.ConflictKeepNewer}
+	case "keepnewerall":
+		return fsops.ConflictChoice{Action: fsops.ConflictKeepNewerAll}
+	default:
+		return fsops.ConflictChoice{Action: fsops.ConflictAbort}
+	}
+}
+
+// unixMillis converts t to unix milliseconds, reporting 0 for the zero time.
+func unixMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
 // resolvePending delivers the user's decision for a running operation. It
 // reports whether a pending prompt was waiting.
 func (s *Ops) resolvePending(opID, choice string) bool {
@@ -213,6 +302,26 @@ func (s *Ops) ResolveDeleteError(opID, choice string) bool {
 // waiting.
 func (s *Ops) ResolveCopyError(opID, choice string) bool {
 	return s.resolvePending(opID, choice)
+}
+
+// ResolveCopyConflict delivers the user's decision for a conflicting target in a
+// running copy/move/extract. choice is "overwrite", "overwriteall", "skip",
+// "skipall", "rename", "keepnewer", "keepnewerall" or "cancel"; newName is the
+// desired base name for "rename" (empty picks a unique name). It reports whether
+// a pending conflict prompt was waiting.
+func (s *Ops) ResolveCopyConflict(opID, choice, newName string) bool {
+	s.mu.Lock()
+	ch, ok := s.conflicts[opID]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- copyConflictResponse{choice: choice, newName: newName}:
+		return true
+	default:
+		return false
+	}
 }
 
 // Mkdir creates a directory.
@@ -275,5 +384,8 @@ func (s *Ops) Extract(req ExtractRequest) OpResult {
 		DestDir: req.DestDir,
 		Mode:    req.Mode,
 		Folder:  req.Folder,
+		OnConflict: func(ctx context.Context, info fsops.ConflictInfo) fsops.ConflictChoice {
+			return s.promptCopyConflict(ctx, req.OpID, info)
+		},
 	}))
 }

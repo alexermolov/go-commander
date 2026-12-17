@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Copy, FileArchive, Loader2, X } from 'lucide-react';
-import { api, copyText, onCopyError, onDeleteError, onProgress } from '../api';
-import type { PathInfo, Progress } from '../types';
+import { api, copyText, onCopyConflict, onCopyError, onDeleteError, onProgress } from '../api';
+import type { CopyConflictEvent, PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
 import { baseName, formatCount, formatDate, formatSize, joinPath, parentOf, uid } from '../utils';
 
@@ -21,7 +21,8 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
   const [dest, setDest] = useState(initialDest);
   const [phase, setPhase] = useState<'input' | 'running'>('input');
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<CopyConflictEvent | null>(null);
+  const [applyAll, setApplyAll] = useState(false);
   const [error, setError] = useState('');
   const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
@@ -50,9 +51,32 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
     });
   }, []);
 
+  // Conflicts are resolved live while the operation keeps running, so already
+  // copied files are never copied again.
+  useEffect(() => {
+    return onCopyConflict((e) => {
+      if (e.opId === opIdRef.current) {
+        setConflict(e);
+      }
+    });
+  }, []);
+
   const decide = (choice: 'skip' | 'skipall' | 'cancel') => {
     setFailed(null);
     void api.resolveCopyError(opIdRef.current, choice);
+  };
+
+  const resolveConflict = (
+    action: 'overwrite' | 'skip' | 'keepnewer' | 'rename' | 'cancel',
+  ) => {
+    setConflict(null);
+    let choice: Parameters<typeof api.resolveCopyConflict>[1] = action;
+    if (applyAll) {
+      if (action === 'overwrite') choice = 'overwriteall';
+      else if (action === 'skip') choice = 'skipall';
+      else if (action === 'keepnewer') choice = 'keepnewerall';
+    }
+    void api.resolveCopyConflict(opIdRef.current, choice, '');
   };
 
   const title = op === 'copy' ? t('op.copy.title') : t('op.move.title');
@@ -85,16 +109,11 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
       onClose();
       return;
     }
-    if (res.conflict) {
-      setConflict(res.conflict);
-      setPhase('input');
-      return;
-    }
     setPhase('input');
     if (res.canceled) {
       setError(t('dialog.canceled'));
     } else {
-      setError(res.error ?? t('dialog.unknownError'));
+      setError(res.error ?? res.conflict ?? t('dialog.unknownError'));
     }
   };
 
@@ -141,16 +160,6 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
             />
           </label>
 
-          {conflict ? (
-            <div className="conflict-box">
-              <AlertTriangle size={16} className="conflict-icon" />
-              <div>
-                <div>{t('dialog.fileExists')}</div>
-                <div className="conflict-path">{conflict}</div>
-              </div>
-            </div>
-          ) : null}
-
           {phase === 'running' ? (
             <div className="progress-box">
               <div className="progress-line">
@@ -187,6 +196,32 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
             </div>
           ) : null}
 
+          {conflict ? (
+            <div className="conflict-box">
+              <AlertTriangle size={16} className="conflict-icon" />
+              <div>
+                <div>{t('dialog.fileExists')}</div>
+                <div className="conflict-path">{conflict.path}</div>
+                <div className="conflict-path dim">
+                  {t('dialog.conflictSource')}: {formatSize(conflict.sourceSize)}
+                  {conflict.sourceModTime ? ` · ${formatDate(conflict.sourceModTime)}` : ''}
+                </div>
+                <div className="conflict-path dim">
+                  {t('dialog.conflictDest')}: {formatSize(conflict.destSize)}
+                  {conflict.destModTime ? ` · ${formatDate(conflict.destModTime)}` : ''}
+                </div>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={applyAll}
+                    onChange={(e) => setApplyAll(e.target.checked)}
+                  />
+                  <span>{t('dialog.applyAll')}</span>
+                </label>
+              </div>
+            </div>
+          ) : null}
+
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
@@ -202,26 +237,33 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
                 {t('common.cancel')}
               </button>
             </>
+          ) : conflict ? (
+            <>
+              <button className="btn btn-primary" onClick={() => resolveConflict('overwrite')}>
+                {t('dialog.overwrite')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('keepnewer')}>
+                {t('dialog.keepNewer')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('rename')}>
+                {t('dialog.rename')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('skip')}>
+                {t('dialog.skip')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('cancel')}>
+                {t('common.cancel')}
+              </button>
+            </>
           ) : phase === 'running' ? (
             <button className="btn" onClick={cancel}>
               {t('common.cancel')}
             </button>
           ) : (
             <>
-              {conflict ? (
-                <>
-                  <button className="btn btn-danger" onClick={() => void run('overwrite')}>
-                    {t('dialog.overwriteAll')}
-                  </button>
-                  <button className="btn" onClick={() => void run('skip')}>
-                    {t('dialog.skipAll')}
-                  </button>
-                </>
-              ) : (
-                <button className="btn btn-primary" onClick={() => void run('ask')}>
-                  {verb}
-                </button>
-              )}
+              <button className="btn btn-primary" onClick={() => void run('ask')}>
+                {verb}
+              </button>
               <button className="btn" onClick={onClose}>
                 {t('common.cancel')}
               </button>
@@ -259,7 +301,8 @@ export function ExtractDialog({
   const [folder, setFolder] = useState(initialFolder);
   const [phase, setPhase] = useState<'input' | 'running'>('input');
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<CopyConflictEvent | null>(null);
+  const [applyAll, setApplyAll] = useState(false);
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
@@ -294,6 +337,28 @@ export function ExtractDialog({
   const title = t('op.extract.title');
   const verb = t('op.extract.verb');
 
+  // Conflicts are resolved live while the extraction keeps running.
+  useEffect(() => {
+    return onCopyConflict((e) => {
+      if (e.opId === opIdRef.current) {
+        setConflict(e);
+      }
+    });
+  }, []);
+
+  const resolveConflict = (
+    action: 'overwrite' | 'skip' | 'keepnewer' | 'rename' | 'cancel',
+  ) => {
+    setConflict(null);
+    let choice: Parameters<typeof api.resolveCopyConflict>[1] = action;
+    if (applyAll) {
+      if (action === 'overwrite') choice = 'overwriteall';
+      else if (action === 'skip') choice = 'skipall';
+      else if (action === 'keepnewer') choice = 'keepnewerall';
+    }
+    void api.resolveCopyConflict(opIdRef.current, choice, '');
+  };
+
   const run = async (mode: 'ask' | 'overwrite' | 'skip') => {
     if (!dest.trim()) {
       setError(t('dialog.enterDest'));
@@ -316,16 +381,11 @@ export function ExtractDialog({
       onClose();
       return;
     }
-    if (res.conflict) {
-      setConflict(res.conflict);
-      setPhase('input');
-      return;
-    }
     setPhase('input');
     if (res.canceled) {
       setError(t('dialog.canceled'));
     } else {
-      setError(res.error ?? t('dialog.unknownError'));
+      setError(res.error ?? res.conflict ?? t('dialog.unknownError'));
     }
   };
 
@@ -382,16 +442,6 @@ export function ExtractDialog({
             <span>{t('dialog.extractFolder')}</span>
           </label>
 
-          {conflict ? (
-            <div className="conflict-box">
-              <AlertTriangle size={16} className="conflict-icon" />
-              <div>
-                <div>{t('dialog.fileExists')}</div>
-                <div className="conflict-path">{conflict}</div>
-              </div>
-            </div>
-          ) : null}
-
           {phase === 'running' ? (
             <div className="progress-box">
               <div className="progress-line">
@@ -418,29 +468,62 @@ export function ExtractDialog({
             </div>
           ) : null}
 
+          {conflict ? (
+            <div className="conflict-box">
+              <AlertTriangle size={16} className="conflict-icon" />
+              <div>
+                <div>{t('dialog.fileExists')}</div>
+                <div className="conflict-path">{conflict.path}</div>
+                <div className="conflict-path dim">
+                  {t('dialog.conflictSource')}: {formatSize(conflict.sourceSize)}
+                  {conflict.sourceModTime ? ` · ${formatDate(conflict.sourceModTime)}` : ''}
+                </div>
+                <div className="conflict-path dim">
+                  {t('dialog.conflictDest')}: {formatSize(conflict.destSize)}
+                  {conflict.destModTime ? ` · ${formatDate(conflict.destModTime)}` : ''}
+                </div>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={applyAll}
+                    onChange={(e) => setApplyAll(e.target.checked)}
+                  />
+                  <span>{t('dialog.applyAll')}</span>
+                </label>
+              </div>
+            </div>
+          ) : null}
+
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {phase === 'running' ? (
+          {conflict ? (
+            <>
+              <button className="btn btn-primary" onClick={() => resolveConflict('overwrite')}>
+                {t('dialog.overwrite')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('keepnewer')}>
+                {t('dialog.keepNewer')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('rename')}>
+                {t('dialog.rename')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('skip')}>
+                {t('dialog.skip')}
+              </button>
+              <button className="btn" onClick={() => resolveConflict('cancel')}>
+                {t('common.cancel')}
+              </button>
+            </>
+          ) : phase === 'running' ? (
             <button className="btn" onClick={cancel}>
               {t('common.cancel')}
             </button>
           ) : (
             <>
-              {conflict ? (
-                <>
-                  <button className="btn btn-danger" onClick={() => void run('overwrite')}>
-                    {t('dialog.overwriteAll')}
-                  </button>
-                  <button className="btn" onClick={() => void run('skip')}>
-                    {t('dialog.skipAll')}
-                  </button>
-                </>
-              ) : (
-                <button className="btn btn-primary" onClick={() => void run('ask')}>
-                  {verb}
-                </button>
-              )}
+              <button className="btn btn-primary" onClick={() => void run('ask')}>
+                {verb}
+              </button>
               <button className="btn" onClick={onClose}>
                 {t('common.cancel')}
               </button>

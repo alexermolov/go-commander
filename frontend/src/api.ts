@@ -3,8 +3,9 @@
 
 import type {
   AppConfig,
-  ArchiveRequest,
-  CopyErrorEvent,
+  	ArchiveRequest,
+  	CopyConflictEvent,
+  	CopyErrorEvent,
   DeleteErrorEvent,
   DeleteRequest,
   Drive,
@@ -85,6 +86,11 @@ export const api = {
     bindings().Ops.ResolveDeleteError(opId, choice) as Promise<boolean>,
   resolveCopyError: (opId: string, choice: 'skip' | 'skipall' | 'cancel') =>
     bindings().Ops.ResolveCopyError(opId, choice) as Promise<boolean>,
+  resolveCopyConflict: (
+    opId: string,
+    choice: 'overwrite' | 'overwriteall' | 'skip' | 'skipall' | 'rename' | 'keepnewer' | 'keepnewerall' | 'cancel',
+    newName = '',
+  ) => bindings().Ops.ResolveCopyConflict(opId, choice, newName) as Promise<boolean>,
   mkdir: (path: string) => bindings().Ops.Mkdir(path) as Promise<OpResult>,
   rename: (oldPath: string, newPath: string) =>
     bindings().Ops.Rename(oldPath, newPath) as Promise<OpResult>,
@@ -159,6 +165,17 @@ export function onCopyError(cb: (e: CopyErrorEvent) => void): () => void {
   }
   return rt.EventsOn('op:copyError', (...args: unknown[]) => {
     cb(args[0] as CopyErrorEvent);
+  });
+}
+
+// onCopyConflict subscribes to per-file conflicts that need a user decision.
+export function onCopyConflict(cb: (e: CopyConflictEvent) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('op:copyConflict', (...args: unknown[]) => {
+    cb(args[0] as CopyConflictEvent);
   });
 }
 

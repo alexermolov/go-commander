@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mholt/archives"
 
@@ -509,5 +510,149 @@ func TestDrives(t *testing.T) {
 		if d.Path == "" {
 			t.Errorf("empty drive path: %+v", d)
 		}
+	}
+}
+
+func TestCopyConflictInteractiveResumes(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "a.txt"), "newA")
+	writeFile(t, filepath.Join(src, "b.txt"), "newB")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, filepath.Join(dstDir, "proj", "a.txt"), "oldA")
+
+	m, _ := newManager(t)
+	var prompted []string
+	if _, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnConflict: func(_ context.Context, info ConflictInfo) ConflictChoice {
+			prompted = append(prompted, info.Path)
+			return ConflictChoice{Action: ConflictOverwrite}
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompted) != 1 {
+		t.Fatalf("prompted = %v, want exactly one conflict", prompted)
+	}
+	// The conflicting file was overwritten and the sibling still copied, proving
+	// the operation resumed from the conflict instead of restarting.
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "proj", "a.txt")); string(data) != "newA" {
+		t.Errorf("a.txt = %q, want newA", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "proj", "b.txt")); string(data) != "newB" {
+		t.Errorf("b.txt = %q, want newB", data)
+	}
+}
+
+func TestCopyConflictRename(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, src, "new")
+	writeFile(t, filepath.Join(dstDir, "a.txt"), "old")
+
+	m, _ := newManager(t)
+	if _, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnConflict: func(context.Context, ConflictInfo) ConflictChoice {
+			return ConflictChoice{Action: ConflictRename}
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "a.txt")); string(data) != "old" {
+		t.Errorf("original changed: %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "a (1).txt")); string(data) != "new" {
+		t.Errorf("renamed copy = %q, want new", data)
+	}
+}
+
+func TestCopyConflictKeepNewer(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	dst := filepath.Join(root, "dst", "a.txt")
+	dstDir := filepath.Dir(dst)
+	writeFile(t, src, "smaller")
+	writeFile(t, dst, "much longer destination content")
+
+	// Make the destination newer as well so the source is neither newer nor larger.
+	now := time.Now()
+	_ = os.Chtimes(src, now.Add(-time.Hour), now.Add(-time.Hour))
+	_ = os.Chtimes(dst, now, now)
+
+	m, _ := newManager(t)
+	if _, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnConflict: func(context.Context, ConflictInfo) ConflictChoice {
+			return ConflictChoice{Action: ConflictKeepNewer}
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(dst); string(data) != "much longer destination content" {
+		t.Errorf("keep-newer overwrote with older/smaller source: %q", data)
+	}
+
+	// Now a newer/larger source should replace the target.
+	writeFile(t, src, "newer and much larger source content")
+	_ = os.Chtimes(src, now.Add(time.Hour), now.Add(time.Hour))
+	if _, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnConflict: func(context.Context, ConflictInfo) ConflictChoice {
+			return ConflictChoice{Action: ConflictKeepNewer}
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(dst); string(data) != "newer and much larger source content" {
+		t.Errorf("keep-newer did not replace with newer source: %q", data)
+	}
+}
+
+func TestCopyConflictSkipAllContinues(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "a.txt"), "newA")
+	writeFile(t, filepath.Join(src, "b.txt"), "newB")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, filepath.Join(dstDir, "proj", "a.txt"), "oldA")
+
+	m, _ := newManager(t)
+	var calls int
+	if _, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnConflict: func(context.Context, ConflictInfo) ConflictChoice {
+			calls++
+			return ConflictChoice{Action: ConflictSkipAll}
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("prompted %d times, want 1 (skip-all)", calls)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "proj", "a.txt")); string(data) != "oldA" {
+		t.Errorf("a.txt = %q, want untouched oldA", data)
+	}
+	// Non-conflicting siblings still copy.
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "proj", "b.txt")); string(data) != "newB" {
+		t.Errorf("b.txt = %q, want newB", data)
 	}
 }

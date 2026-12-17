@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"go-commander/internal/vfs"
@@ -19,11 +20,57 @@ type CopyOptions struct {
 	Sources []string
 	DestDir string
 	Mode    string // "ask" | "overwrite" | "skip"
+	// OnConflict is consulted in "ask" mode when a target already exists. It may
+	// block while the user decides how to resolve that single conflict, so the
+	// copy resumes from the conflicting file instead of aborting and restarting.
+	// When nil, "ask" mode surfaces a *ConflictError on the first conflict.
+	OnConflict func(ctx context.Context, info ConflictInfo) ConflictChoice
 	// OnError is consulted when a single file cannot be copied or moved (for
 	// example it is locked by another process). It may block while the user
 	// decides. Choosing to skip leaves the source in place and continues with
 	// the rest of the operation. A nil handler aborts on the first error.
 	OnError func(ctx context.Context, path string, err error) CopyChoice
+}
+
+// ConflictAction is the user's decision for a single existing target.
+type ConflictAction int
+
+const (
+	// ConflictAbort stops the whole operation.
+	ConflictAbort ConflictAction = iota
+	// ConflictOverwrite replaces the existing target.
+	ConflictOverwrite
+	// ConflictOverwriteAll replaces this and every subsequent conflicting target.
+	ConflictOverwriteAll
+	// ConflictSkip leaves the existing target untouched.
+	ConflictSkip
+	// ConflictSkipAll leaves this and every subsequent conflicting target untouched.
+	ConflictSkipAll
+	// ConflictRename copies the source under a new, unique name.
+	ConflictRename
+	// ConflictKeepNewer overwrites only when the source is newer or larger than
+	// the existing target.
+	ConflictKeepNewer
+	// ConflictKeepNewerAll applies ConflictKeepNewer to every subsequent conflict.
+	ConflictKeepNewerAll
+)
+
+// ConflictInfo describes an existing destination that blocks a copy or move. It
+// carries both sides so the "keep newer" and rename options can be applied.
+type ConflictInfo struct {
+	Path          string // destination path that already exists
+	SourceSize    int64
+	SourceModTime time.Time
+	DestSize      int64
+	DestModTime   time.Time
+}
+
+// ConflictChoice is the decision returned by a CopyOptions.OnConflict handler.
+type ConflictChoice struct {
+	Action ConflictAction
+	// NewName is the base name to use with ConflictRename. Empty picks a unique
+	// name automatically ("name (1).ext").
+	NewName string
 }
 
 // CopyChoice is the caller's response when a file cannot be copied or moved.
@@ -47,6 +94,10 @@ type copyRun struct {
 	ps      *progressState
 	skipped []string
 	skipAll bool
+	// conflictAll is the bulk decision applied to subsequent conflicts once the
+	// user picks a "*All" option, so they are only prompted once.
+	conflictAll    ConflictAction
+	hasConflictAll bool
 	// planDone/planFiles snapshot progress at the start of the current source
 	// plan so failPlan can advance over whatever remains of it.
 	planDone  int64
@@ -217,17 +268,26 @@ func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, dst string, e
 		if st.IsDir() {
 			return fmt.Errorf("cannot overwrite directory %q with a file", dst)
 		}
-		switch mode {
-		case "skip":
+		d, rerr := r.resolveConflict(ctx, mode, dst, st, ConflictInfo{
+			Path:          dst,
+			SourceSize:    entry.size,
+			SourceModTime: entry.modTime,
+			DestSize:      st.Size(),
+			DestModTime:   st.ModTime(),
+		}, false)
+		if rerr != nil {
+			return rerr
+		}
+		if d.skip {
 			r.ps.fileDone(displayPath)
 			return nil
-		case "overwrite":
+		}
+		if d.overwrite {
 			if err := os.Remove(dst); err != nil {
 				return err
 			}
-		default: // "ask"
-			return &ConflictError{Path: dst}
 		}
+		dst = d.dst
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
@@ -283,7 +343,7 @@ func (r *copyRun) decide(ctx context.Context, path string, err error) bool {
 // and cancellation are never skipped: a conflict is resolved by the operation
 // mode, not by this handler.
 func (r *copyRun) fail(ctx context.Context, path string, size int64, files int, err error) (bool, error) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return false, err
 	}
 	var conflict *ConflictError
@@ -301,7 +361,7 @@ func (r *copyRun) fail(ctx context.Context, path string, size int64, files int, 
 // cannot be created, a move that cannot complete). Skipping advances progress
 // over whatever part of the plan has not been processed yet and returns nil.
 func (r *copyRun) failPlan(ctx context.Context, sp *sourcePlan, err error) error {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return err
 	}
 	var conflict *ConflictError
@@ -365,17 +425,31 @@ func copyWithProgress(ctx context.Context, dst io.Writer, src io.Reader, display
 // moveFile tries a fast rename and falls back to copy+delete for a single
 // real file.
 func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) error {
-	if _, err := os.Stat(dst); err == nil {
-		if r.opts.Mode == "skip" {
+	if st, err := os.Stat(dst); err == nil {
+		if st.IsDir() {
+			return fmt.Errorf("cannot overwrite directory %q with a file", dst)
+		}
+		entry := sp.entries[0]
+		d, rerr := r.resolveConflict(ctx, r.opts.Mode, dst, st, ConflictInfo{
+			Path:          dst,
+			SourceSize:    entry.size,
+			SourceModTime: entry.modTime,
+			DestSize:      st.Size(),
+			DestModTime:   st.ModTime(),
+		}, false)
+		if rerr != nil {
+			return rerr
+		}
+		if d.skip {
 			r.ps.fileDone(sp.vpath)
 			return nil
 		}
-		if r.opts.Mode != "overwrite" {
-			return &ConflictError{Path: dst}
+		if d.overwrite {
+			if err := os.Remove(dst); err != nil {
+				return r.failPlan(ctx, sp, err)
+			}
 		}
-		if err := os.Remove(dst); err != nil {
-			return r.failPlan(ctx, sp, err)
-		}
+		dst = d.dst
 	}
 	if err := os.Rename(sp.vpath, dst); err == nil {
 		r.ps.fileDone(sp.vpath)
@@ -398,19 +472,28 @@ func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) erro
 
 // moveDir tries a fast directory rename and falls back to copy+delete.
 func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error {
-	if _, err := os.Stat(dst); err == nil {
-		if r.opts.Mode == "skip" {
+	if st, err := os.Stat(dst); err == nil {
+		d, rerr := r.resolveConflict(ctx, r.opts.Mode, dst, st, ConflictInfo{
+			Path:        dst,
+			SourceSize:  sp.total,
+			DestSize:    st.Size(),
+			DestModTime: st.ModTime(),
+		}, true)
+		if rerr != nil {
+			return rerr
+		}
+		if d.skip {
 			for range sp.entries {
 				r.ps.fileDone(sp.vpath)
 			}
 			return nil
 		}
-		if r.opts.Mode != "overwrite" {
-			return &ConflictError{Path: dst}
+		if d.overwrite {
+			if err := os.RemoveAll(dst); err != nil {
+				return r.failPlan(ctx, sp, err)
+			}
 		}
-		if err := os.RemoveAll(dst); err != nil {
-			return r.failPlan(ctx, sp, err)
-		}
+		dst = d.dst
 	}
 	if err := os.Rename(sp.vpath, dst); err == nil {
 		for range sp.entries {
@@ -454,4 +537,99 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 		return r.failPlan(ctx, sp, err)
 	}
 	return nil
+}
+
+// conflictDecision is the resolved outcome for an existing target.
+type conflictDecision struct {
+	dst       string // destination to write to (differs from the original after a rename)
+	overwrite bool   // remove the existing target before writing
+	skip      bool   // leave the existing target and copy nothing
+}
+
+// resolveConflict decides what to do when the destination dst already exists.
+// mode is the operation mode ("ask" | "overwrite" | "skip"); info describes
+// both sides. In "ask" mode it consults the OnConflict handler, remembering a
+// "*All" decision so the user is only prompted once. It returns Context.Canceled
+// when the user aborts so the operation unwinds cleanly.
+func (r *copyRun) resolveConflict(ctx context.Context, mode, dst string, st os.FileInfo, info ConflictInfo, isDir bool) (conflictDecision, error) {
+	switch mode {
+	case "skip":
+		return conflictDecision{dst: dst, skip: true}, nil
+	case "overwrite":
+		return conflictDecision{dst: dst, overwrite: true}, nil
+	}
+
+	action := r.conflictAll
+	newName := ""
+	if !r.hasConflictAll {
+		if r.opts.OnConflict == nil {
+			return conflictDecision{}, &ConflictError{Path: dst}
+		}
+		choice := r.opts.OnConflict(ctx, info)
+		action = choice.Action
+		newName = choice.NewName
+		switch action {
+		case ConflictOverwriteAll:
+			r.conflictAll, r.hasConflictAll, action = ConflictOverwrite, true, ConflictOverwrite
+		case ConflictSkipAll:
+			r.conflictAll, r.hasConflictAll, action = ConflictSkip, true, ConflictSkip
+		case ConflictKeepNewerAll:
+			r.conflictAll, r.hasConflictAll, action = ConflictKeepNewer, true, ConflictKeepNewer
+		}
+	}
+
+	switch action {
+	case ConflictSkip:
+		return conflictDecision{dst: dst, skip: true}, nil
+	case ConflictKeepNewer:
+		// Directories are treated as replaceable when "keep newer" is picked
+		// because comparing whole trees by size or mtime is not meaningful.
+		if isDir || sourceNewerOrLarger(info, st) {
+			return conflictDecision{dst: dst, overwrite: true}, nil
+		}
+		return conflictDecision{dst: dst, skip: true}, nil
+	case ConflictRename:
+		return conflictDecision{dst: uniqueName(dst, newName)}, nil
+	case ConflictOverwrite:
+		return conflictDecision{dst: dst, overwrite: true}, nil
+	default: // ConflictAbort
+		return conflictDecision{}, context.Canceled
+	}
+}
+
+// sourceNewerOrLarger reports whether the source is newer or larger than the
+// existing destination, the condition behind the "only if newer/larger" option.
+func sourceNewerOrLarger(info ConflictInfo, dst os.FileInfo) bool {
+	if !info.SourceModTime.IsZero() && info.SourceModTime.After(dst.ModTime()) {
+		return true
+	}
+	return info.SourceSize > dst.Size()
+}
+
+// uniqueName returns a path in the same directory as dst that does not exist.
+// When preferred is a non-empty base name it is tried first; otherwise a
+// "name (n).ext" suffix is appended until the path is free.
+func uniqueName(dst, preferred string) string {
+	dir := filepath.Dir(dst)
+	name := filepath.Base(dst)
+	if p := strings.TrimSpace(preferred); p != "" {
+		name = filepath.Base(p)
+		if candidate := filepath.Join(dir, name); !exists(candidate) {
+			return candidate
+		}
+	}
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for i := 1; ; i++ {
+		candidate := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
+		if !exists(candidate) {
+			return candidate
+		}
+	}
+}
+
+// exists reports whether path already exists on disk.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

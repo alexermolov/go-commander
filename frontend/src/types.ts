@@ -85,6 +85,17 @@ export interface CopyErrorEvent {
   error: string;
 }
 
+// Emitted when a copy/move/extract target already exists; the user picks how to
+// resolve it via api.resolveCopyConflict.
+export interface CopyConflictEvent {
+  opId: string;
+  path: string;
+  sourceSize: number;
+  sourceModTime: number; // unix millis, 0 when unknown
+  destSize: number;
+  destModTime: number; // unix millis, 0 when unknown
+}
+
 export interface RunRequest {
   opId: string;
   op: 'copy' | 'move';

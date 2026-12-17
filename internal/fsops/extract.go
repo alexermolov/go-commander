@@ -1,6 +1,7 @@
 package fsops
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,8 @@ type ExtractRequest struct {
 	DestDir string
 	Mode    string // "ask" | "overwrite" | "skip"
 	Folder  bool   // wrap each archive's contents in a folder named after it
+	// OnConflict resolves per-file conflicts in "ask" mode; see CopyOptions.
+	OnConflict func(ctx context.Context, info ConflictInfo) ConflictChoice
 }
 
 // Extract runs an extraction. With Folder set, each archive's contents are
@@ -70,10 +73,11 @@ func (m *Manager) Extract(req ExtractRequest) error {
 	ps.emit(true)
 
 	err := (&copyRun{opts: CopyOptions{
-		OpID:    req.OpID,
-		Op:      "copy",
-		DestDir: req.DestDir,
-		Mode:    req.Mode,
+		OpID:       req.OpID,
+		Op:         "copy",
+		DestDir:    req.DestDir,
+		Mode:       req.Mode,
+		OnConflict: req.OnConflict,
 	}, ps: ps}).runPlans(ctx, plans)
 	ps.finish(err)
 	return err
