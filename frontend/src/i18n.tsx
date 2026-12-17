@@ -89,6 +89,7 @@ const ruStrings = {
   'cmd.toggleHidden': 'Показать/скрыть скрытые файлы',
   'cmd.selectForCompare': 'Выбрать для сравнения',
   'cmd.compareForSelected': 'Сравнить с выбранным',
+  'cmd.syncDirs': 'Синхронизировать каталоги (новые/более новые)',
 
   'theme.slate': 'Тема: Сланец (по умолчанию)',
   'theme.totalcmd': 'Тема: Total Commander',
@@ -310,6 +311,11 @@ const ruStrings = {
   'toast.noCompareFile': 'Сначала выберите файл для сравнения',
   'toast.sameFile': 'Нельзя сравнить файл с самим собой',
   'toast.diffBinary': 'Сравнение доступно только для текстовых файлов',
+  'toast.syncNothing': 'Нет новых или более новых файлов для синхронизации',
+  'toast.syncDone': 'Синхронизировано объектов: {n}',
+  'toast.syncDoneSkipped': 'Синхронизировано, пропущено: {n}',
+  'toast.syncFailed': 'Ошибка синхронизации',
+  'toast.cannotSyncToVirtual': 'Синхронизация внутрь архива недоступна',
 } as const;
 
 type MessageKey = keyof typeof ruStrings;
@@ -376,6 +382,7 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.toggleHidden': 'Toggle hidden files',
   'cmd.selectForCompare': 'Select for compare',
   'cmd.compareForSelected': 'Compare for selected',
+  'cmd.syncDirs': 'Sync directories (newer only)',
 
   'theme.slate': 'Theme: Slate (default)',
   'theme.totalcmd': 'Theme: Total Commander',
@@ -597,6 +604,11 @@ const enStrings: Record<MessageKey, string> = {
   'toast.noCompareFile': 'Select a file for compare first',
   'toast.sameFile': 'Cannot compare a file with itself',
   'toast.diffBinary': 'Comparison is only available for text files',
+  'toast.syncNothing': 'No new or newer files to sync',
+  'toast.syncDone': 'Synced {n} items',
+  'toast.syncDoneSkipped': 'Synced, skipped {n}',
+  'toast.syncFailed': 'Sync failed',
+  'toast.cannotSyncToVirtual': 'Cannot sync into an archive',
 };
 
 // ------------------------------------------------------------------- plurals

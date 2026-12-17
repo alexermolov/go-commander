@@ -44,6 +44,7 @@ interface Props {
   onContextMenu?: (row: Row, e: React.MouseEvent) => void;
   onRowDragStart?: (row: Row, e: React.DragEvent) => void;
   onDropRow?: (row: Row | null, e: React.DragEvent) => void;
+  diffMap?: Record<string, string>;
 }
 
 const CODE_EXTS = new Set([
@@ -160,6 +161,7 @@ export default function FileTable({
   onContextMenu,
   onRowDragStart,
   onDropRow,
+  diffMap,
 }: Props) {
   const { t } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -308,6 +310,8 @@ export default function FileTable({
           if (isCursor) classes.push('cursor');
           if (isSelected) classes.push('selected');
           if (dropIndex === index) classes.push('drop-target');
+          const diffStatus = entry && diffMap ? diffMap[entry.name] : undefined;
+          if (diffStatus) classes.push(`diff-${diffStatus}`);
           return (
             <div
               key={row.parent ? '..' : entry!.name}

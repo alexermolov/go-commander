@@ -14,6 +14,7 @@ interface Props {
   virtual: boolean;
   realPath: string;
   innerPath: string;
+  diffMap?: Record<string, string>;
   onFocus: () => void;
   onNavigate: (path: string) => void;
   onCursor: (index: number) => void;
@@ -41,6 +42,7 @@ export default function Panel({
   virtual,
   realPath,
   innerPath,
+  diffMap,
   onFocus,
   onNavigate,
   onCursor,
@@ -237,6 +239,7 @@ export default function Panel({
           onContextMenu={onContextMenuRow}
           onRowDragStart={onRowDragStart}
           onDropRow={onDropRow}
+          diffMap={diffMap}
         />
       </div>
 

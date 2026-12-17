@@ -96,12 +96,21 @@ export interface CopyConflictEvent {
   destModTime: number; // unix millis, 0 when unknown
 }
 
+export interface DirDiff {
+  leftOnly: string[];
+  rightOnly: string[];
+  leftNewer: string[];
+  rightNewer: string[];
+  different: string[];
+  equal: string[];
+}
+
 export interface RunRequest {
   opId: string;
   op: 'copy' | 'move';
   sources: string[];
   destDir: string;
-  mode: 'ask' | 'overwrite' | 'skip';
+  mode: 'ask' | 'overwrite' | 'skip' | 'newer';
 }
 
 export interface DeleteRequest {

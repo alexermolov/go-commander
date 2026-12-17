@@ -86,6 +86,7 @@ export interface CommandActions {
   toggleHidden: () => void;
   selectForCompare: () => void;
   compareForSelected: () => void;
+  syncDirs: () => void;
 }
 
 export interface CommandsState {
@@ -239,6 +240,13 @@ export function buildCommands(
       label: t('cmd.compareForSelected'),
       icon: <FileDiff size={14} />,
       action: a.compareForSelected,
+    },
+    {
+      id: 'sync-dirs',
+      group: t('palette.group.files'),
+      label: t('cmd.syncDirs'),
+      icon: <RefreshCw size={14} />,
+      action: a.syncDirs,
     },
     {
       id: 'copy',

@@ -624,6 +624,11 @@ func (r *copyRun) resolveConflict(ctx context.Context, mode, dst string, st os.F
 		return conflictDecision{dst: dst, skip: true}, nil
 	case "overwrite":
 		return conflictDecision{dst: dst, overwrite: true}, nil
+	case "newer":
+		if isDir || sourceNewerOrLarger(info, st) {
+			return conflictDecision{dst: dst, overwrite: true}, nil
+		}
+		return conflictDecision{dst: dst, skip: true}, nil
 	}
 
 	action := r.conflictAll

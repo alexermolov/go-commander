@@ -6,6 +6,7 @@
 //   C:\dir\pack.zip\
 
 import { getLanguage, getLocale } from './i18n';
+import type { DirDiff, Entry } from './types';
 
 const ARCHIVE_EXTS = [
   '.zip', '.jar', '.war', '.apk', '.7z', '.rar',
@@ -147,6 +148,40 @@ export function formatCount(n: number): string {
 
 export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+export function computeDirDiff(left: Entry[], right: Entry[]): DirDiff {
+  const diff: DirDiff = { leftOnly: [], rightOnly: [], leftNewer: [], rightNewer: [], different: [], equal: [] };
+  const rightMap = new Map<string, Entry>();
+  for (const e of right) {
+    rightMap.set(e.name, e);
+  }
+  for (const le of left) {
+    const re = rightMap.get(le.name);
+    if (!re) {
+      diff.leftOnly.push(le.name);
+      continue;
+    }
+    if (le.isDir && re.isDir) {
+      diff.equal.push(le.name);
+      continue;
+    }
+    if (le.modTime > re.modTime) {
+      diff.leftNewer.push(le.name);
+    } else if (le.modTime < re.modTime) {
+      diff.rightNewer.push(le.name);
+    } else if (le.size !== re.size) {
+      diff.different.push(le.name);
+    } else {
+      diff.equal.push(le.name);
+    }
+  }
+  for (const re of right) {
+    if (!left.some((e) => e.name === re.name)) {
+      diff.rightOnly.push(re.name);
+    }
+  }
+  return diff;
 }
 
 // sortEntries sorts by key, keeping directories first.

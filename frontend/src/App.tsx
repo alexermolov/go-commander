@@ -37,6 +37,7 @@ import {
   isVirtualPath,
   joinPath,
   parentOf,
+  computeDirDiff,
   sortEntries,
   uid,
 } from './utils';
@@ -570,6 +571,48 @@ export default function App() {
     [addToast, cursorEntry, otherTab, selectedPaths, t],
   );
 
+  const startSync = useCallback(async () => {
+    const srcTab = activeTabOf(panels[side]);
+    const dstTab = activeTabOf(panels[otherSide]);
+    if (!srcTab || !dstTab) {
+      return;
+    }
+    if (isVirtualPath(dstTab.path)) {
+      addToast(t('toast.cannotSyncToVirtual'), 'error');
+      return;
+    }
+    const diff = computeDirDiff(srcTab.entries, dstTab.entries);
+    const names =
+      side === 'left'
+        ? [...diff.leftOnly, ...diff.leftNewer]
+        : [...diff.rightOnly, ...diff.rightNewer];
+    if (names.length === 0) {
+      addToast(t('toast.syncNothing'), 'info');
+      return;
+    }
+    const opId = uid();
+    const res = await api.run({
+      opId,
+      op: 'copy',
+      sources: names.map((n) => joinPath(srcTab.path, n)),
+      destDir: dstTab.path,
+      mode: 'newer',
+    });
+    if (res.ok) {
+      const skipped = res.skipped?.length ?? 0;
+      if (skipped > 0) {
+        addToast(t('toast.syncDoneSkipped', { n: formatCount(skipped) }), 'info');
+      } else {
+        addToast(t('toast.syncDone', { n: formatCount(names.length) }), 'info');
+      }
+      refreshBoth();
+    } else if (res.canceled) {
+      addToast(t('dialog.canceled'), 'info');
+    } else {
+      addToast(res.error ?? t('toast.syncFailed'), 'error');
+    }
+  }, [addToast, panels, side, otherSide, t, refreshBoth]);
+
   const startArchive = useCallback(() => {
     const sources = selectedPaths();
     if (sources.length === 0) {
@@ -1058,6 +1101,39 @@ export default function App() {
   const leftRows = useMemo(() => rowsFor(panels.left), [panels.left]);
   const rightRows = useMemo(() => rowsFor(panels.right), [panels.right]);
 
+  const leftEntriesForDiff = activeTabOf(panels.left)?.entries;
+  const rightEntriesForDiff = activeTabOf(panels.right)?.entries;
+  const dirDiff = useMemo(() => {
+    if (!leftEntriesForDiff || !rightEntriesForDiff) {
+      return null;
+    }
+    return computeDirDiff(leftEntriesForDiff, rightEntriesForDiff);
+  }, [leftEntriesForDiff, rightEntriesForDiff]);
+
+  const leftDiffMap = useMemo(() => {
+    if (!dirDiff) {
+      return undefined;
+    }
+    const map: Record<string, string> = {};
+    dirDiff.leftOnly.forEach((n) => (map[n] = 'only'));
+    dirDiff.leftNewer.forEach((n) => (map[n] = 'newer'));
+    dirDiff.rightNewer.forEach((n) => (map[n] = 'older'));
+    dirDiff.different.forEach((n) => (map[n] = 'diff'));
+    return map;
+  }, [dirDiff]);
+
+  const rightDiffMap = useMemo(() => {
+    if (!dirDiff) {
+      return undefined;
+    }
+    const map: Record<string, string> = {};
+    dirDiff.rightOnly.forEach((n) => (map[n] = 'only'));
+    dirDiff.rightNewer.forEach((n) => (map[n] = 'newer'));
+    dirDiff.leftNewer.forEach((n) => (map[n] = 'older'));
+    dirDiff.different.forEach((n) => (map[n] = 'diff'));
+    return map;
+  }, [dirDiff]);
+
   const renderPanel = (s: Side) => {
     const panel = panels[s];
     const t = activeTabOf(panel)!;
@@ -1088,6 +1164,7 @@ export default function App() {
         onNewTab={() => newTab(s)}
         onCloseTab={() => closeTab(s)}
         onSelectTab={(index) => selectTab(s, index)}
+        diffMap={s === 'left' ? leftDiffMap : rightDiffMap}
         filterRef={s === 'left' ? leftFilterRef : rightFilterRef}
         pathEditTick={pathEditTick}
       />
@@ -1140,6 +1217,7 @@ export default function App() {
     toggleHidden: () => toggleHidden(side),
     selectForCompare: startSelectForCompare,
     compareForSelected: startCompareForSelected,
+    syncDirs: startSync,
   };
 
   const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);
