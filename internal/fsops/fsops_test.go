@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,30 @@ func newManager(t *testing.T) (*Manager, *[]Progress) {
 	var events []Progress
 	m := NewManager(func(p Progress) { events = append(events, p) })
 	return m, &events
+}
+
+// pauseRunning pauses a running operation, spinning on Pause (yielding between
+// attempts) instead of polling with a fixed sleep. A fast copy can start and
+// finish between sleeps, which would make the pause silently fail; spinning and
+// watching done makes the race observable instead. It fails the test if the
+// operation finishes before it can be paused.
+func pauseRunning(t *testing.T, m *Manager, opID string, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if m.Pause(opID) {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("operation finished before it could be paused: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("could not pause the running operation")
+		}
+		runtime.Gosched()
+	}
 }
 
 func writeFile(t *testing.T, path, content string) {
@@ -59,7 +84,7 @@ func TestPauseResume(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "big.bin")
 	dstDir := filepath.Join(root, "dst")
-	if err := os.WriteFile(src, make([]byte, 8<<20), 0o644); err != nil { // 8 MiB > one 1 MiB chunk
+	if err := os.WriteFile(src, make([]byte, 32<<20), 0o644); err != nil { // 32 MiB > one 1 MiB chunk
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
@@ -74,13 +99,8 @@ func TestPauseResume(t *testing.T) {
 		done <- err
 	}()
 
-	// Pause as soon as the copy reports its totals.
-	for range 200 {
-		if m.Pause(opID) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	// Pause as soon as the copy is running, however fast it transfers.
+	pauseRunning(t, m, opID, done)
 
 	// While paused the copy must not reach its total. It may already be past
 	// the first chunk, so only wait for it to settle: no further progress for
@@ -110,7 +130,7 @@ func TestPauseResume(t *testing.T) {
 		t.Fatal("copy did not finish after resume")
 	}
 	info, err := os.Stat(filepath.Join(dstDir, "big.bin"))
-	if err != nil || info.Size() != int64(8<<20) {
+	if err != nil || info.Size() != int64(32<<20) {
 		t.Fatalf("copied size = %d, err = %v", info.Size(), err)
 	}
 }
@@ -121,7 +141,7 @@ func TestPauseCancel(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "big.bin")
 	dstDir := filepath.Join(root, "dst")
-	if err := os.WriteFile(src, make([]byte, 8<<20), 0o644); err != nil {
+	if err := os.WriteFile(src, make([]byte, 32<<20), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
@@ -136,12 +156,7 @@ func TestPauseCancel(t *testing.T) {
 		done <- err
 	}()
 
-	for range 200 {
-		if m.Pause(opID) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	pauseRunning(t, m, opID, done)
 	if !m.Cancel(opID) {
 		t.Fatal("Cancel should report the running operation")
 	}
