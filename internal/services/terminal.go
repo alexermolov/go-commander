@@ -26,6 +26,22 @@ type Terminal struct {
 	emitFn func(name string, payload any)
 }
 
+// closeOncePty wraps a gopty.Pty so that Close() is safe to call multiple
+// times. On Windows ConPTY calling ClosePseudoConsole twice on the same
+// handle can crash the process, so we guard it with sync.Once.
+type closeOncePty struct {
+	gopty.Pty
+	once sync.Once
+	err  error
+}
+
+func (p *closeOncePty) Close() error {
+	p.once.Do(func() {
+		p.err = p.Pty.Close()
+	})
+	return p.err
+}
+
 // TerminalStartResult is returned when a shell session is created.
 type TerminalStartResult struct {
 	SessionID uint64 `json:"sessionId"`
@@ -66,8 +82,10 @@ func (s *Terminal) Start(dir string, cols, rows int) TerminalStartResult {
 	if err != nil {
 		return TerminalStartResult{Error: err.Error()}
 	}
-	if err := p.Resize(clamp(cols, termMinCols, termMaxCols), clamp(rows, termMinRows, termMaxRows)); err != nil {
-		p.Close()
+	wrapped := &closeOncePty{Pty: p}
+
+	if err := wrapped.Resize(clamp(cols, termMinCols, termMaxCols), clamp(rows, termMinRows, termMaxRows)); err != nil {
+		_ = wrapped.Close()
 		return TerminalStartResult{Error: err.Error()}
 	}
 
@@ -75,24 +93,25 @@ func (s *Terminal) Start(dir string, cols, rows int) TerminalStartResult {
 	cmd.Dir = dir
 	cmd.Env = shellEnv()
 	if err := cmd.Start(); err != nil {
-		p.Close()
+		_ = wrapped.Close()
 		return TerminalStartResult{Error: err.Error()}
 	}
 
 	s.mu.Lock()
-	s.pty = p
+	s.pty = wrapped
 	s.cmd = cmd
 	s.seq++
 	id := s.seq
 	s.current = id
 	s.mu.Unlock()
 
-	go s.readLoop(id, p)
+	go s.readLoop(id, wrapped)
 	// Reap the process, then close the pty so the read loop unblocks and the
-	// session is not reported as running any more.
+	// session is not reported as running any more.  Using wrapped guards
+	// against a double-Close when Stop() already closed the pty.
 	go func() {
 		_ = cmd.Wait()
-		_ = p.Close()
+		_ = wrapped.Close()
 	}()
 
 	return TerminalStartResult{SessionID: id, Shell: filepath.Base(name), Dir: dir}
