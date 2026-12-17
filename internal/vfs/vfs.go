@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/mholt/archives"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // Entry describes a single directory entry, real or inside an archive.
@@ -100,10 +102,43 @@ func IsVirtual(vpath string) bool {
 	return inner != ""
 }
 
+// archiveTextEncoding decodes ZIP entry names that are not flagged as UTF-8
+// (the general-purpose bit 11 is unset). ZIPs produced by Windows tools in a
+// Russian locale store such names in OEM CP866; without decoding they show up
+// as mojibake. Files already marked UTF-8 are left untouched by the library.
+var archiveTextEncoding encoding.Encoding = charmap.CodePage866
+
 // FileSystemFor returns an fs.FS rooted at the given real path (a directory
 // or an archive file).
 func FileSystemFor(ctx context.Context, realPath string) (fs.FS, error) {
+	if fsys, ok := archiveFSWithTextEncoding(ctx, realPath); ok {
+		return fsys, nil
+	}
 	return archives.FileSystem(ctx, realPath, nil)
+}
+
+// archiveFSWithTextEncoding builds an ArchiveFS with CP866 name decoding for
+// ZIP archives. It returns ok=false for anything else (directories, non-zip
+// archives, unreadable paths) so the caller can fall back to archives.FileSystem.
+func archiveFSWithTextEncoding(ctx context.Context, realPath string) (fs.FS, bool) {
+	f, err := os.Open(realPath)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || st.IsDir() {
+		return nil, false
+	}
+	format, _, err := archives.Identify(ctx, filepath.Base(realPath), f)
+	if err != nil {
+		return nil, false
+	}
+	z, ok := format.(archives.Zip)
+	if !ok {
+		return nil, false
+	}
+	z.TextEncoding = archiveTextEncoding
+	return &archives.ArchiveFS{Path: realPath, Format: z, Context: ctx}, true
 }
 
 // Resolve returns the real on-disk path and the inner archive path for a

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorView } from '@codemirror/view';
 import { Compartment, EditorState } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
@@ -8,6 +8,7 @@ import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
   AlertTriangle,
+  Download,
   ExternalLink,
   Eye,
   FileWarning,
@@ -25,8 +26,9 @@ import {
 import { api } from '../api';
 import type { TextResult, ViewerState } from '../types';
 import { useI18n } from '../i18n';
-import { formatSize } from '../utils';
+import { formatSize, hostDirOf, joinPath, parentOf } from '../utils';
 import MarkdownView from './Markdown';
+import { SaveAsDialog } from './dialogs';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
@@ -406,6 +408,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   const [wrap, setWrap] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [saveAs, setSaveAs] = useState(false);
   const [status, setStatus] = useState({ line: 1, col: 1, sel: 1 });
 
   const isMarkdown = MARKDOWN_EXT.test(state.name);
@@ -416,9 +419,10 @@ export default function Viewer({ state, onClose, onToast }: Props) {
 
   const editable = edit && !state.virtual && !meta?.binary && !isImage && !isPdf;
 
-  // Reset the markdown preview toggle when switching files.
+  // Reset per-file view state when switching files.
   useEffect(() => {
     setMdPreview(MARKDOWN_EXT.test(state.name));
+    setSaveAs(false);
   }, [state.path, state.name]);
 
   // Load content.
@@ -536,6 +540,33 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     });
   }, [onToast, state.path]);
 
+  // Suggested "Save as" destination: next to the host directory for archive
+  // entries, or the file's own directory otherwise.
+  const defaultSavePath = useMemo(() => {
+    const host = hostDirOf(state.path) ?? parentOf(state.path);
+    return host ? joinPath(host, state.name) : state.name;
+  }, [state.path, state.name]);
+
+  // doSaveAs exports the viewer content to a real file. Edited text is written
+  // from the editor buffer; truncated or non-text content (including archive
+  // entries) is copied byte-for-byte from the source so nothing is lost.
+  const doSaveAs = useCallback(
+    async (dest: string): Promise<string> => {
+      let err: string;
+      if (editable && !meta?.truncated && viewRef.current) {
+        err = await api.write(dest, viewRef.current.state.doc.toString());
+      } else {
+        err = await api.saveCopy(state.path, dest);
+      }
+      if (err) {
+        return err;
+      }
+      onToast(t('toast.savedCopy', { path: dest }), 'info');
+      return '';
+    },
+    [editable, meta?.truncated, onToast, state.path, t],
+  );
+
   // Toggle the markdown preview with M when not editing.
   useEffect(() => {
     if (isImage || !isMarkdown) {
@@ -569,7 +600,9 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
-        if (confirmClose) {
+        if (saveAs) {
+          setSaveAs(false);
+        } else if (confirmClose) {
           setConfirmClose(false);
           viewRef.current?.focus();
         } else {
@@ -579,7 +612,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [confirmClose, requestClose]);
+  }, [confirmClose, requestClose, saveAs]);
 
   // Focus the default button as soon as the close confirmation appears, so the
   // dialog can be answered from the keyboard alone.
@@ -607,6 +640,17 @@ export default function Viewer({ state, onClose, onToast }: Props) {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const key = e.key;
+    // While the "Save as" dialog is open it owns the keyboard.
+    if (saveAs) {
+      return;
+    }
+    if (e.ctrlKey && e.shiftKey && key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (meta && !error) {
+        setSaveAs(true);
+      }
+      return;
+    }
     // Tab moves focus out of the editor into the action buttons (the editor
     // does not bind Tab, so its browser default is free for navigation).
     // Shift+Tab enters the row from the other end.
@@ -689,13 +733,23 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           onKeyDown={buttonRowKeys(actionsRef)}
         >
           {isImage || isPdf ? (
-            <button
-              className="icon-btn"
-              onClick={openExternal}
-              title={t('viewer.openExternal')}
-            >
-              <ExternalLink size={14} />
-            </button>
+            <>
+              <button
+                className="icon-btn"
+                onClick={() => setSaveAs(true)}
+                disabled={!meta}
+                title={state.virtual ? t('viewer.saveCopy') : t('viewer.saveAs')}
+              >
+                <Download size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={openExternal}
+                title={t('viewer.openExternal')}
+              >
+                <ExternalLink size={14} />
+              </button>
+            </>
           ) : (
             <>
               {isMarkdown ? (
@@ -740,6 +794,14 @@ export default function Viewer({ state, onClose, onToast }: Props) {
                 title={t('viewer.save')}
               >
                 <Save size={14} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => setSaveAs(true)}
+                disabled={!meta}
+                title={state.virtual ? t('viewer.saveCopy') : t('viewer.saveAs')}
+              >
+                <Download size={14} />
               </button>
             </>
           )}
@@ -835,6 +897,16 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           </>
         )}
       </footer>
+
+      {saveAs ? (
+        <SaveAsDialog
+          title={state.virtual ? t('dialog.saveAs.copyTitle') : t('dialog.saveAs.title')}
+          label={t('dialog.saveAs.label')}
+          defaultPath={defaultSavePath}
+          onSave={doSaveAs}
+          onClose={() => setSaveAs(false)}
+        />
+      ) : null}
     </div>
   );
 }

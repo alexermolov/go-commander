@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowRight, Copy, FileArchive, Loader2, X } from 'lucide
 import { api, copyText, onCopyConflict, onCopyError, onDeleteError, onProgress } from '../api';
 import type { CopyConflictEvent, PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
-import { baseName, formatCount, formatDate, formatSize, joinPath, parentOf, uid } from '../utils';
+import { baseName, formatCount, formatDate, formatSize, isVirtualPath, joinPath, parentOf, uid } from '../utils';
 
 // ---------------------------------------------------------------- Copy/Move
 
@@ -782,6 +782,142 @@ export function PromptDialog({ title, label, defaultValue = '', type, submitLabe
           <button className="btn btn-primary" onClick={submit}>
             {submitLabel}
           </button>
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Save as
+
+interface SaveAsProps {
+  title: string;
+  label: string;
+  defaultPath: string;
+  /** Performs the save; returns an error message or "" on success. */
+  onSave: (dest: string) => Promise<string>;
+  onClose: () => void;
+}
+
+// SaveAsDialog exports the current viewer content to a real file. It is used
+// both for editing real files ("Save as") and for exporting archive entries
+// ("Save copy"), which otherwise cannot be written back into the archive.
+export function SaveAsDialog({ title, label, defaultPath, onSave, onClose }: SaveAsProps) {
+  const { t } = useI18n();
+  const [dest, setDest] = useState(defaultPath);
+  const [error, setError] = useState('');
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) {
+      return;
+    }
+    input.focus();
+    // Select the file name without the extension, like QuickRename does.
+    const dot = defaultPath.lastIndexOf('.');
+    const sep = Math.max(defaultPath.lastIndexOf('/'), defaultPath.lastIndexOf('\\'));
+    if (dot > sep) {
+      input.setSelectionRange(sep + 1, dot);
+    } else {
+      input.select();
+    }
+  }, [defaultPath]);
+
+  const validate = (trimmed: string): boolean => {
+    if (!trimmed) {
+      setError(t('dialog.saveAs.empty'));
+      return false;
+    }
+    if (isVirtualPath(trimmed)) {
+      setError(t('dialog.saveAs.virtualDest'));
+      return false;
+    }
+    return true;
+  };
+
+  const save = async (trimmed: string) => {
+    setBusy(true);
+    setError('');
+    const err = await onSave(trimmed);
+    setBusy(false);
+    if (err) {
+      setError(err);
+      return;
+    }
+    onClose();
+  };
+
+  const submit = async () => {
+    const trimmed = dest.trim();
+    if (!validate(trimmed)) {
+      return;
+    }
+    if (!confirmOverwrite && (await api.exists(trimmed))) {
+      setError('');
+      setConfirmOverwrite(true);
+      return;
+    }
+    await save(trimmed);
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal">
+        <header className="modal-header">
+          <span>{title}</span>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body">
+          <label className="field">
+            <span>{label}</span>
+            <input
+              ref={inputRef}
+              value={dest}
+              onChange={(e) => {
+                setDest(e.target.value);
+                setConfirmOverwrite(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void submit();
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onClose();
+                }
+              }}
+              spellCheck={false}
+            />
+          </label>
+          {error ? <div className="modal-error">{error}</div> : null}
+          {confirmOverwrite ? (
+            <div className="conflict-box">
+              <AlertTriangle size={16} className="conflict-icon" />
+              <div>
+                <div>{t('dialog.saveAs.overwrite')}</div>
+                <div className="conflict-path">{dest.trim()}</div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+        <footer className="modal-footer">
+          {confirmOverwrite ? (
+            <button className="btn btn-primary" onClick={() => void save(dest.trim())} disabled={busy}>
+              {t('dialog.overwrite')}
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
+              {t('common.save')}
+            </button>
+          )}
           <button className="btn" onClick={onClose}>
             {t('common.cancel')}
           </button>

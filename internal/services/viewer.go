@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"go-commander/internal/fsops"
 	"go-commander/internal/textview"
@@ -90,12 +91,47 @@ func readDocument(r io.Reader, info fs.FileInfo, mime string) (textview.Result, 
 }
 
 // Write saves content to a real file (editing is not supported inside
-// archives).
+// archives). Missing parent directories are created so "Save as" can target a
+// new location.
 func (s *Viewer) Write(vpath, content string) string {
 	if vfs.IsVirtual(vpath) {
 		return fsops.ErrVirtual.Error()
 	}
+	if err := os.MkdirAll(filepath.Dir(vpath), 0o755); err != nil {
+		return err.Error()
+	}
 	if err := os.WriteFile(vpath, []byte(content), 0o644); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// SaveCopy copies the raw bytes of srcPath (which may live inside an archive)
+// to a real destination file. It backs the viewer's "Save copy" / "Save as"
+// actions, letting archive entries be exported to disk instead of only being
+// opened through a short-lived temporary file.
+func (s *Viewer) SaveCopy(srcPath, destPath string) string {
+	if vfs.IsVirtual(destPath) {
+		return fsops.ErrVirtual.Error()
+	}
+	rc, _, err := vfs.OpenFile(s.context(), srcPath)
+	if err != nil {
+		return err.Error()
+	}
+	defer rc.Close()
+
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return err.Error()
+	}
+	out, err := os.Create(destPath)
+	if err != nil {
+		return err.Error()
+	}
+	if _, err := io.Copy(out, rc); err != nil {
+		out.Close()
+		return err.Error()
+	}
+	if err := out.Close(); err != nil {
 		return err.Error()
 	}
 	return ""

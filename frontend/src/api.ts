@@ -111,6 +111,8 @@ export const api = {
     bindings().Viewer.Read({ path, limit }) as Promise<TextResult>,
   write: (path: string, content: string) =>
     bindings().Viewer.Write(path, content) as Promise<string>,
+  saveCopy: (src: string, dest: string) =>
+    bindings().Viewer.SaveCopy(src, dest) as Promise<string>,
 
   loadConfig: () => bindings().ConfigService.Load() as Promise<AppConfig>,
   saveConfig: (cfg: AppConfig) => bindings().ConfigService.Save(cfg) as Promise<string>,

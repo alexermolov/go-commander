@@ -1,6 +1,7 @@
 package vfs
 
 import (
+	"archive/zip"
 	"context"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mholt/archives"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // buildTree creates a source tree on disk:
@@ -270,6 +272,75 @@ func TestBrokenArchive(t *testing.T) {
 	}
 	if _, err := ListDir(context.Background(), bad+`\`); err == nil {
 		t.Error("expected error listing broken archive")
+	}
+}
+
+// makeCP866Zip creates a ZIP whose entry names are stored in CP866 without the
+// UTF-8 flag, mimicking archives produced by Windows tools in a Russian locale.
+func makeCP866Zip(t *testing.T, name string, entries map[string]string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), name)
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	enc := charmap.CodePage866.NewEncoder()
+	for entry, content := range entries {
+		raw, err := enc.String(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hdr := &zip.FileHeader{Name: raw, Method: zip.Store}
+		hdr.NonUTF8 = true
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestZipCP866Names verifies that non-UTF8 ZIP entry names (CP866, as written by
+// Windows tools in a Russian locale) are decoded instead of shown as mojibake.
+func TestZipCP866Names(t *testing.T) {
+	pack := makeCP866Zip(t, "win.zip", map[string]string{
+		"Документы/Отчёт.txt": "привет",
+		"readme.txt":          "ok",
+	})
+
+	entries, err := ListDir(context.Background(), pack+`\`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := strings.Join(listNames(entries), ",")
+	if !strings.Contains(names, "Документы") || !strings.Contains(names, "readme.txt") {
+		t.Errorf("root listing = [%s], missing cyrillic entry", names)
+	}
+
+	inner, err := ListDir(context.Background(), pack+`\Документы`)
+	if err != nil {
+		t.Fatalf("ListDir(Документы): %v", err)
+	}
+	if got := strings.Join(listNames(inner), ","); !strings.Contains(got, "Отчёт.txt") {
+		t.Errorf("docs listing = [%s], missing Отчёт.txt", got)
+	}
+
+	rc, _, err := OpenFile(context.Background(), pack+`\Документы\Отчёт.txt`)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer rc.Close()
+	data, _ := io.ReadAll(rc)
+	if string(data) != "привет" {
+		t.Errorf("content = %q, want привет", data)
 	}
 }
 
