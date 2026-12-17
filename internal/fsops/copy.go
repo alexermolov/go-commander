@@ -222,7 +222,7 @@ func (r *copyRun) runPlan(ctx context.Context, sp *sourcePlan) error {
 		if r.opts.Op == "move" {
 			return r.moveFile(ctx, sp, dst)
 		}
-		_, err := r.handleFile(ctx, r.opts.Mode, sp.vpath, dst, sp.entries[0])
+		_, err := r.handleFile(ctx, r.opts.Mode, sp.vpath, sp.vpath, dst, sp.entries[0])
 		return err
 	}
 	if r.opts.Op == "move" {
@@ -232,6 +232,12 @@ func (r *copyRun) runPlan(ctx context.Context, sp *sourcePlan) error {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return r.failPlan(ctx, sp, err)
 	}
+	type dirMeta struct {
+		path    string
+		srcReal string
+		entry   planEntry
+	}
+	var dirMetas []dirMeta
 	for _, entry := range sp.entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -243,10 +249,30 @@ func (r *copyRun) runPlan(ctx context.Context, sp *sourcePlan) error {
 					return ferr
 				}
 			}
+			srcReal := ""
+			if sp.isReal {
+				srcReal = filepath.Join(sp.vpath, filepath.FromSlash(entry.rel))
+			}
+			dirMetas = append(dirMetas, dirMeta{path: target, srcReal: srcReal, entry: entry})
 			continue
 		}
-		if _, err := r.handleFile(ctx, r.opts.Mode, sp.vpath+"/"+entry.rel, target, entry); err != nil {
+		srcDisplay := sp.vpath + "/" + entry.rel
+		srcReal := ""
+		if sp.isReal {
+			srcReal = filepath.Join(sp.vpath, filepath.FromSlash(entry.rel))
+		}
+		if _, err := r.handleFile(ctx, r.opts.Mode, srcDisplay, srcReal, target, entry); err != nil {
 			return err
+		}
+	}
+	// Apply directory metadata in reverse order so children are set before parents.
+	for i := len(dirMetas) - 1; i >= 0; i-- {
+		d := dirMetas[i]
+		if d.srcReal != "" {
+			_ = applyPermissions(d.srcReal, d.path, d.entry)
+		}
+		if !d.entry.modTime.IsZero() {
+			_ = os.Chtimes(d.path, time.Now(), d.entry.modTime)
 		}
 	}
 	return nil
@@ -255,15 +281,15 @@ func (r *copyRun) runPlan(ctx context.Context, sp *sourcePlan) error {
 // handleFile copies a single planned file, resolving conflicts per mode and
 // consulting the error handler when the copy fails. It reports whether the file
 // was skipped so callers (move) can avoid deleting the source.
-func (r *copyRun) handleFile(ctx context.Context, mode, displayPath, dst string, entry planEntry) (bool, error) {
-	if err := r.copyInto(ctx, mode, displayPath, dst, entry); err != nil {
+func (r *copyRun) handleFile(ctx context.Context, mode, displayPath, srcReal, dst string, entry planEntry) (bool, error) {
+	if err := r.copyInto(ctx, mode, displayPath, srcReal, dst, entry); err != nil {
 		return r.fail(ctx, displayPath, entry.size, 1, err)
 	}
 	return false, nil
 }
 
 // copyInto performs the actual file copy and conflict resolution.
-func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, dst string, entry planEntry) error {
+func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, srcReal, dst string, entry planEntry) error {
 	if st, err := os.Stat(dst); err == nil {
 		if st.IsDir() {
 			return fmt.Errorf("cannot overwrite directory %q with a file", dst)
@@ -292,6 +318,19 @@ func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, dst string, e
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
+	if entry.isLink {
+		if err := createSymlink(entry.linkTarget, dst, entry.linkIsDir); err != nil {
+			return fmt.Errorf("%s: %w", displayPath, err)
+		}
+		if !entry.modTime.IsZero() {
+			_ = os.Chtimes(dst, time.Now(), entry.modTime)
+		}
+		if srcReal != "" {
+			_ = applyPermissions(srcReal, dst, entry)
+		}
+		r.ps.fileDone(displayPath)
+		return nil
+	}
 	rc, err := entry.open()
 	if err != nil {
 		return fmt.Errorf("%s: %w", displayPath, err)
@@ -311,6 +350,9 @@ func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, dst string, e
 	}
 	if !entry.modTime.IsZero() {
 		_ = os.Chtimes(dst, time.Now(), entry.modTime)
+	}
+	if srcReal != "" {
+		_ = applyPermissions(srcReal, dst, entry)
 	}
 	r.ps.fileDone(displayPath)
 	return nil
@@ -457,7 +499,7 @@ func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) erro
 	}
 	// Cross-volume move: copy then remove the source. A skipped copy leaves the
 	// source in place rather than deleting data that was never transferred.
-	skipped, err := r.handleFile(ctx, "overwrite", sp.vpath, dst, sp.entries[0])
+	skipped, err := r.handleFile(ctx, "overwrite", sp.vpath, sp.vpath, dst, sp.entries[0])
 	if err != nil {
 		return err
 	}
@@ -505,6 +547,12 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return r.failPlan(ctx, sp, err)
 	}
+	type dirMeta struct {
+		path    string
+		srcReal string
+		entry   planEntry
+	}
+	var dirMetas []dirMeta
 	anySkipped := false
 	for _, entry := range sp.entries {
 		if err := ctx.Err(); err != nil {
@@ -518,14 +566,33 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 				}
 				anySkipped = true
 			}
+			srcReal := ""
+			if sp.isReal {
+				srcReal = filepath.Join(sp.vpath, filepath.FromSlash(entry.rel))
+			}
+			dirMetas = append(dirMetas, dirMeta{path: target, srcReal: srcReal, entry: entry})
 			continue
 		}
-		skipped, err := r.handleFile(ctx, "overwrite", sp.vpath+"/"+entry.rel, target, entry)
+		srcDisplay := sp.vpath + "/" + entry.rel
+		srcReal := ""
+		if sp.isReal {
+			srcReal = filepath.Join(sp.vpath, filepath.FromSlash(entry.rel))
+		}
+		skipped, err := r.handleFile(ctx, "overwrite", srcDisplay, srcReal, target, entry)
 		if err != nil {
 			return err
 		}
 		if skipped {
 			anySkipped = true
+		}
+	}
+	for i := len(dirMetas) - 1; i >= 0; i-- {
+		d := dirMetas[i]
+		if d.srcReal != "" {
+			_ = applyPermissions(d.srcReal, d.path, d.entry)
+		}
+		if !d.entry.modTime.IsZero() {
+			_ = os.Chtimes(d.path, time.Now(), d.entry.modTime)
 		}
 	}
 	if anySkipped {

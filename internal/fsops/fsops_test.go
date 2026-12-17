@@ -513,6 +513,137 @@ func TestDrives(t *testing.T) {
 	}
 }
 
+func TestCopySymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target.txt")
+	if err := os.WriteFile(target, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "link")
+	if err := os.Symlink(target, src); err != nil {
+		if strings.Contains(err.Error(), "privilege") {
+			t.Skip("symlinks require privileges: ", err)
+		}
+		t.Fatal(err)
+	}
+
+	dstDir := filepath.Join(root, "dst")
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(dstDir, "link")
+	st, err := os.Lstat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected symlink, got %v", st.Mode())
+	}
+	gotTarget, err := os.Readlink(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotTarget != target {
+		t.Errorf("target = %q, want %q", gotTarget, target)
+	}
+}
+
+func TestCopyBrokenSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "missing.txt")
+	src := filepath.Join(root, "broken")
+	if err := os.Symlink(target, src); err != nil {
+		if strings.Contains(err.Error(), "privilege") {
+			t.Skip("symlinks require privileges: ", err)
+		}
+		t.Fatal(err)
+	}
+
+	dstDir := filepath.Join(root, "dst")
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(dstDir, "broken")
+	st, err := os.Lstat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected symlink, got %v", st.Mode())
+	}
+	gotTarget, err := os.Readlink(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotTarget != target {
+		t.Errorf("target = %q, want %q", gotTarget, target)
+	}
+}
+
+func TestCopyPreservesDirModTime(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	os.MkdirAll(src, 0o755)
+	sub := filepath.Join(src, "sub")
+	os.MkdirAll(sub, 0o755)
+
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(sub, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	dstDir := filepath.Join(root, "dst")
+	os.MkdirAll(dstDir, 0o755)
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dstSub := filepath.Join(dstDir, "src", "sub")
+	st, err := os.Stat(dstSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.ModTime().Equal(past) {
+		t.Errorf("mtime = %v, want %v", st.ModTime(), past)
+	}
+}
+
+func TestCopyPreservesFileMode(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(src, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	dstDir := filepath.Join(root, "dst")
+	os.MkdirAll(dstDir, 0o755)
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(dstDir, "a.txt")
+	st, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o444 {
+		t.Errorf("mode = %o, want %o", st.Mode().Perm(), 0o444)
+	}
+}
+
 func TestCopyConflictInteractiveResumes(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "proj")

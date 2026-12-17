@@ -14,13 +14,17 @@ import (
 	"go-commander/internal/vfs"
 )
 
-// planEntry is one file or directory discovered while planning a source.
+// planEntry is one file, directory or symlink discovered while planning a source.
 type planEntry struct {
-	rel     string // path relative to the source root, slash-separated ("" = root itself)
-	isDir   bool
-	size    int64
-	modTime time.Time
-	open    func() (io.ReadCloser, error) // nil for directories
+	rel        string // path relative to the source root, slash-separated ("" = root itself)
+	isDir      bool
+	isLink     bool
+	linkTarget string
+	linkIsDir  bool // best-effort for Windows directory symlinks
+	size       int64
+	modTime    time.Time
+	perm       os.FileMode
+	open       func() (io.ReadCloser, error) // nil for directories and symlinks
 }
 
 // sourcePlan describes a single source to be copied, moved or archived.
@@ -47,14 +51,32 @@ func buildPlan(ctx context.Context, vpath string) (*sourcePlan, error) {
 	}
 
 	if isReal {
-		info, err := os.Stat(realPath)
+		info, err := os.Lstat(realPath)
 		if err != nil {
 			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(realPath)
+			if err != nil {
+				return nil, err
+			}
+			pe := planEntry{
+				isLink:     true,
+				linkTarget: target,
+				modTime:    info.ModTime(),
+				perm:       info.Mode(),
+			}
+			if st, serr := os.Stat(realPath); serr == nil && st.IsDir() {
+				pe.linkIsDir = true
+			}
+			sp.entries = append(sp.entries, pe)
+			return sp, nil
 		}
 		if !info.IsDir() {
 			sp.entries = append(sp.entries, planEntry{
 				size:    info.Size(),
 				modTime: info.ModTime(),
+				perm:    info.Mode(),
 				open:    func() (io.ReadCloser, error) { return os.Open(realPath) },
 			})
 			sp.total = info.Size()
@@ -77,8 +99,19 @@ func buildPlan(ctx context.Context, vpath string) (*sourcePlan, error) {
 			if err != nil {
 				return err
 			}
-			pe := planEntry{rel: rel, isDir: d.IsDir(), size: info.Size(), modTime: info.ModTime()}
-			if !d.IsDir() {
+			isSymlink := info.Mode()&fs.ModeSymlink != 0
+			pe := planEntry{rel: rel, isDir: d.IsDir(), perm: info.Mode(), size: info.Size(), modTime: info.ModTime()}
+			if isSymlink {
+				target, err := os.Readlink(p)
+				if err != nil {
+					return err
+				}
+				pe.isLink = true
+				pe.linkTarget = target
+				if st, serr := os.Stat(p); serr == nil && st.IsDir() {
+					pe.linkIsDir = true
+				}
+			} else if !d.IsDir() {
 				file := p
 				pe.open = func() (io.ReadCloser, error) { return os.Open(file) }
 				sp.total += info.Size()
@@ -106,6 +139,7 @@ func buildPlan(ctx context.Context, vpath string) (*sourcePlan, error) {
 		sp.entries = append(sp.entries, planEntry{
 			size:    info.Size(),
 			modTime: info.ModTime(),
+			perm:    info.Mode(),
 			open:    func() (io.ReadCloser, error) { return fsys.Open(inner) },
 		})
 		sp.total = info.Size()
@@ -124,7 +158,7 @@ func buildPlan(ctx context.Context, vpath string) (*sourcePlan, error) {
 		if err != nil {
 			return err
 		}
-		pe := planEntry{rel: rel, isDir: d.IsDir(), size: info.Size(), modTime: info.ModTime()}
+		pe := planEntry{rel: rel, isDir: d.IsDir(), perm: info.Mode(), size: info.Size(), modTime: info.ModTime()}
 		if !d.IsDir() {
 			entryPath := p
 			pe.open = func() (io.ReadCloser, error) { return fsys.Open(entryPath) }
