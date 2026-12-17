@@ -45,6 +45,8 @@ interface Props {
   onRowDragStart?: (row: Row, e: React.DragEvent) => void;
   onDropRow?: (row: Row | null, e: React.DragEvent) => void;
   diffMap?: Record<string, string>;
+  highlightNew?: boolean;
+  newItemHours?: number;
 }
 
 const CODE_EXTS = new Set([
@@ -162,6 +164,8 @@ export default function FileTable({
   onRowDragStart,
   onDropRow,
   diffMap,
+  highlightNew,
+  newItemHours,
 }: Props) {
   const { t } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -312,6 +316,10 @@ export default function FileTable({
           if (dropIndex === index) classes.push('drop-target');
           const diffStatus = entry && diffMap ? diffMap[entry.name] : undefined;
           if (diffStatus) classes.push(`diff-${diffStatus}`);
+          const isNew = entry && highlightNew && (newItemHours || 0) > 0
+            ? entry.modTime >= Date.now() - (newItemHours || 0) * 3600 * 1000
+            : false;
+          if (isNew) classes.push('new-item');
           return (
             <div
               key={row.parent ? '..' : entry!.name}

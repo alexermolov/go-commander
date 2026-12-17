@@ -68,6 +68,11 @@ export default function App() {
   const [diff, setDiff] = useState<DiffState | null>(null);
   const [compareFile, setCompareFile] = useState<{ path: string; name: string } | null>(null);
   const [dirCompare, setDirCompare] = useState(false);
+  const [highlightNew, setHighlightNew] = useState(() => localStorage.getItem('gc.highlightNew') !== 'false');
+  const [newItemHours, setNewItemHours] = useState(() => {
+    const v = localStorage.getItem('gc.newItemHours');
+    return v ? parseInt(v, 10) : 24;
+  });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -83,6 +88,14 @@ export default function App() {
   const { t, lang, setLang } = useI18n();
   const [theme, setTheme] = useState<Theme>(() => detectTheme());
   const [fileClipboard, setFileClipboard] = useState<{ paths: string[]; op: 'copy' | 'move' } | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem('gc.highlightNew', String(highlightNew));
+  }, [highlightNew]);
+
+  useEffect(() => {
+    localStorage.setItem('gc.newItemHours', String(newItemHours));
+  }, [newItemHours]);
 
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
@@ -500,6 +513,10 @@ export default function App() {
       right: { path: cur.path, name: cur.name },
     });
   }, [addToast, compareFile, cursorEntry, t]);
+
+  const startSetNewItemHours = useCallback(() => {
+    setDialog({ kind: 'newitemhours', defaultValue: String(newItemHours) });
+  }, [newItemHours]);
 
   // invokeContextMenu opens the native system context menu at client
   // coordinates (physical pixels) for the given path.
@@ -1242,6 +1259,8 @@ export default function App() {
         onCloseTab={() => closeTab(s)}
         onSelectTab={(index) => selectTab(s, index)}
         diffMap={s === 'left' ? leftDiffMap : rightDiffMap}
+        highlightNew={highlightNew}
+        newItemHours={newItemHours}
         filterRef={s === 'left' ? leftFilterRef : rightFilterRef}
         pathEditTick={pathEditTick}
       />
@@ -1296,6 +1315,8 @@ export default function App() {
     compareForSelected: startCompareForSelected,
     syncDirs: startSync,
     toggleDirCompare: () => setDirCompare((v) => !v),
+    toggleHighlightNew: () => setHighlightNew((v) => !v),
+    setNewItemHours: startSetNewItemHours,
   };
 
   const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);
@@ -1343,6 +1364,7 @@ export default function App() {
         onRefreshBoth={refreshBoth}
         onOpenViewer={setViewer}
         onToast={addToast}
+        onSetNewItemHours={(h) => setNewItemHours(h)}
       />
 
       {bookmarksOpen ? (

@@ -9,6 +9,7 @@ import {
   Bookmark as BookmarkIcon,
   Check,
   ChevronLeft,
+  Clock,
   ChevronRight,
   ClipboardCopy,
   Copy,
@@ -88,6 +89,8 @@ export interface CommandActions {
   compareForSelected: () => void;
   syncDirs: () => void;
   toggleDirCompare: () => void;
+  toggleHighlightNew: () => void;
+  setNewItemHours: () => void;
 }
 
 export interface CommandsState {
@@ -364,6 +367,20 @@ export function buildCommands(
       shortcut: 'Ctrl+H',
       icon: <Eye size={14} />,
       action: a.toggleHidden,
+    },
+    {
+      id: 'toggle-highlight-new',
+      group: t('palette.group.view'),
+      label: t('cmd.toggleHighlightNew'),
+      icon: <Star size={14} />,
+      action: a.toggleHighlightNew,
+    },
+    {
+      id: 'set-new-item-hours',
+      group: t('palette.group.view'),
+      label: t('cmd.setNewItemHours'),
+      icon: <Clock size={14} />,
+      action: a.setNewItemHours,
     },
     {
       id: 'properties',

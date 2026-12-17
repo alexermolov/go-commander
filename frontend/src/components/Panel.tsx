@@ -15,6 +15,8 @@ interface Props {
   realPath: string;
   innerPath: string;
   diffMap?: Record<string, string>;
+  highlightNew?: boolean;
+  newItemHours?: number;
   onFocus: () => void;
   onNavigate: (path: string) => void;
   onCursor: (index: number) => void;
@@ -43,6 +45,8 @@ export default function Panel({
   realPath,
   innerPath,
   diffMap,
+  highlightNew,
+  newItemHours,
   onFocus,
   onNavigate,
   onCursor,
@@ -240,6 +244,8 @@ export default function Panel({
           onRowDragStart={onRowDragStart}
           onDropRow={onDropRow}
           diffMap={diffMap}
+          highlightNew={highlightNew}
+          newItemHours={newItemHours}
         />
       </div>
 

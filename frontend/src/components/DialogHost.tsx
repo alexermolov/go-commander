@@ -26,7 +26,8 @@ export type Dialog =
   | { kind: 'rename'; base: string; source: string }
   | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
   | { kind: 'delete'; targets: string[]; names: string[] }
-  | { kind: 'properties'; path: string };
+  | { kind: 'properties'; path: string }
+  | { kind: 'newitemhours'; defaultValue: string };
 
 interface DialogHostProps {
   dialog: Dialog | null;
@@ -37,6 +38,7 @@ interface DialogHostProps {
   onRefreshBoth: () => void;
   onOpenViewer: (state: ViewerState) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
+  onSetNewItemHours: (hours: number) => void;
 }
 
 export default function DialogHost({
@@ -47,6 +49,7 @@ export default function DialogHost({
   onRefreshBoth,
   onOpenViewer,
   onToast,
+  onSetNewItemHours,
 }: DialogHostProps) {
   const { t } = useI18n();
 
@@ -182,6 +185,24 @@ export default function DialogHost({
 
       {dialog?.kind === 'properties' ? (
         <PropertiesDialog path={dialog.path} onClose={onClose} onToast={onToast} />
+      ) : null}
+
+      {dialog?.kind === 'newitemhours' ? (
+        <PromptDialog
+          title={t('dialog.newItemHours.title')}
+          label={t('dialog.newItemHours.label')}
+          defaultValue={dialog.defaultValue}
+          type="number"
+          submitLabel={t('common.save')}
+          onSubmit={(v) => {
+            const h = parseInt(v, 10);
+            if (!Number.isNaN(h) && h > 0) {
+              onSetNewItemHours(h);
+            }
+            onClose();
+          }}
+          onClose={onClose}
+        />
       ) : null}
     </>
   );

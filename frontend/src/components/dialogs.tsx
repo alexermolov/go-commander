@@ -715,12 +715,13 @@ interface PromptProps {
   title: string;
   label: string;
   defaultValue?: string;
+  type?: string;
   submitLabel: string;
   onSubmit: (value: string) => void;
   onClose: () => void;
 }
 
-export function PromptDialog({ title, label, defaultValue = '', submitLabel, onSubmit, onClose }: PromptProps) {
+export function PromptDialog({ title, label, defaultValue = '', type, submitLabel, onSubmit, onClose }: PromptProps) {
   const { t } = useI18n();
   const [value, setValue] = useState(defaultValue);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -762,6 +763,7 @@ export function PromptDialog({ title, label, defaultValue = '', submitLabel, onS
             <input
               ref={inputRef}
               value={value}
+              type={type ?? 'text'}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

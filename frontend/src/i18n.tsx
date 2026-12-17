@@ -91,6 +91,8 @@ const ruStrings = {
   'cmd.compareForSelected': 'Сравнить с выбранным',
   'cmd.syncDirs': 'Синхронизировать каталоги (новые/более новые)',
   'cmd.compareDirs': 'Сравнить каталоги',
+  'cmd.toggleHighlightNew': 'Подсвечивать новые элементы',
+  'cmd.setNewItemHours': 'Время подсветки новых элементов…',
 
   'theme.slate': 'Тема: Сланец (по умолчанию)',
   'theme.totalcmd': 'Тема: Total Commander',
@@ -100,6 +102,10 @@ const ruStrings = {
   'common.close': 'Закрыть',
   'common.create': 'Создать',
   'common.rename': 'Переименовать',
+  'common.save': 'Сохранить',
+
+  'dialog.newItemHours.title': 'Время подсветки',
+  'dialog.newItemHours.label': 'Часов (по умолчанию 24)',
 
   'dialog.newFolder.title': 'Новая папка',
   'dialog.newFolder.label': 'Имя папки',
@@ -390,6 +396,8 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.compareForSelected': 'Compare for selected',
   'cmd.syncDirs': 'Sync directories (newer only)',
   'cmd.compareDirs': 'Compare directories',
+  'cmd.toggleHighlightNew': 'Highlight new items',
+  'cmd.setNewItemHours': 'New item highlight hours…',
 
   'theme.slate': 'Theme: Slate (default)',
   'theme.totalcmd': 'Theme: Total Commander',
@@ -399,6 +407,10 @@ const enStrings: Record<MessageKey, string> = {
   'common.close': 'Close',
   'common.create': 'Create',
   'common.rename': 'Rename',
+  'common.save': 'Save',
+
+  'dialog.newItemHours.title': 'Highlight duration',
+  'dialog.newItemHours.label': 'Hours (default 24)',
 
   'dialog.newFolder.title': 'New folder',
   'dialog.newFolder.label': 'Folder name',
