@@ -25,6 +25,10 @@ export interface Row {
 // Wails OS-drop handler ignores internal drags and vice versa.
 export const COMMANDER_MIME = 'application/x-commander-paths';
 
+// Windows exposes R/H/S/A attributes in the Attr column. Elsewhere the column
+// falls back to the leading mode string, matching the previous behaviour.
+const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
+
 interface Props {
   rows: Row[];
   dir: string;
@@ -369,7 +373,11 @@ export default function FileTable({
                 {row.parent ? '' : formatDate(entry!.modTime)}
               </span>
               <span className="col col-attr" style={{ width: widths.attrs }}>
-                {row.parent ? '' : entry!.real ? entry!.attrs : entry!.mode.slice(0, 10)}
+                {row.parent
+                  ? ''
+                  : entry!.real
+                    ? entry!.attrs || (IS_WINDOWS ? '' : entry!.mode.slice(0, 10))
+                    : entry!.mode.slice(0, 10)}
               </span>
             </div>
           );

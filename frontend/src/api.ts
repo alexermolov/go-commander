@@ -32,6 +32,7 @@ interface Runtime {
   EventsOff: (name: string) => void;
   ClipboardSetText?: (text: string) => Promise<void> | void;
   OnFileDrop?: (cb: (x: number, y: number, paths: string[]) => void, useDropTarget?: boolean) => void;
+  OnFileDropOff?: () => void;
 }
 
 declare global {
@@ -169,18 +170,20 @@ export function onFindDone(cb: (done: FindDone) => void): () => void {
 
 // onFileDrop registers the native OS file-drop handler. The Wails runtime
 // resolves dropped paths and reports the client-area coordinates in CSS pixels,
-// which the caller uses to hit-test the target panel. Registering is a no-op
-// outside Wails or on runtimes without support.
-export function onFileDrop(cb: (x: number, y: number, paths: string[]) => void): void {
+// which the caller uses to hit-test the target panel. The returned function
+// unregisters the handler. Both are no-ops outside Wails or on runtimes without
+// support.
+export function onFileDrop(cb: (x: number, y: number, paths: string[]) => void): () => void {
   const rt = window.runtime;
   if (!rt?.OnFileDrop) {
-    return;
+    return () => {};
   }
   rt.OnFileDrop((x, y, paths) => {
     if (Array.isArray(paths) && paths.length > 0) {
       cb(x, y, paths);
     }
   }, false);
+  return () => rt.OnFileDropOff?.();
 }
 
 // onTermOutput receives chunks of shell output (base64-encoded bytes).
