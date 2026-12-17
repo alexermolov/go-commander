@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, Copy, FileArchive, Loader2, X } from 'lucide
 import { api, copyText, onCopyConflict, onCopyError, onDeleteError, onProgress } from '../api';
 import type { CopyConflictEvent, PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
+import { handleModalKeyDown } from '../hooks/modalKeys';
 import { baseName, formatCount, formatDate, formatSize, isVirtualPath, joinPath, parentOf, uid } from '../utils';
 
 // ---------------------------------------------------------------- Copy/Move
@@ -27,6 +28,7 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
   const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -125,7 +127,11 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
+      >
         <header className="modal-header">
           <span>{title}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>
@@ -306,6 +312,7 @@ export function ExtractDialog({
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -319,20 +326,6 @@ export function ExtractDialog({
       }
     });
   }, []);
-
-  // Escape closes the dialog unless an extraction is in flight; the path input
-  // also handles Enter to start.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && phase !== 'running') {
-        e.stopPropagation();
-        e.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [onClose, phase]);
 
   const title = t('op.extract.title');
   const verb = t('op.extract.verb');
@@ -398,7 +391,13 @@ export function ExtractDialog({
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) =>
+          handleModalKeyDown(e, modalRef.current, { onClose, canClose: phase !== 'running' })
+        }
+      >
         <header className="modal-header">
           <span>{title}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>
@@ -424,7 +423,7 @@ export function ExtractDialog({
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void run('ask');
-                } else if (e.key === 'Escape') {
+                } else if (e.key === 'Escape' && phase !== 'running') {
                   e.stopPropagation();
                   onClose();
                 }
@@ -552,6 +551,7 @@ export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -608,7 +608,11 @@ export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
+      >
         <header className="modal-header">
           <span>{t('op.archive.title')}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>
@@ -725,6 +729,7 @@ export function PromptDialog({ title, label, defaultValue = '', type, submitLabe
   const { t } = useI18n();
   const [value, setValue] = useState(defaultValue);
   const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -750,7 +755,11 @@ export function PromptDialog({ title, label, defaultValue = '', type, submitLabe
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
+      >
         <header className="modal-header">
           <span>{title}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>
@@ -812,6 +821,7 @@ export function SaveAsDialog({ title, label, defaultPath, onSave, onClose }: Sav
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -868,7 +878,11 @@ export function SaveAsDialog({ title, label, defaultPath, onSave, onClose }: Sav
 
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
+      >
         <header className="modal-header">
           <span>{title}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>
@@ -946,6 +960,7 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
   const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     // Move focus into the dialog so keyboard navigation starts here rather
@@ -1019,13 +1034,11 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
   return (
     <div className="modal-backdrop">
       <div
+        ref={modalRef}
         className="modal"
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && !running) {
-            e.stopPropagation();
-            onClose();
-          }
-        }}
+        onKeyDown={(e) =>
+          handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })
+        }
       >
         <header className="modal-header">
           <span>{t('dialog.delete.title')}</span>
@@ -1196,6 +1209,7 @@ export function BulkRenameDialog({ entries, onClose, onDone, onToast }: BulkRena
   const [digits, setDigits] = useState(2);
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   const dir = parentOf(entries[0]?.path ?? '') ?? '';
 
@@ -1239,10 +1253,7 @@ export function BulkRenameDialog({ entries, onClose, onDone, onToast }: BulkRena
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void apply();
     }
@@ -1250,7 +1261,13 @@ export function BulkRenameDialog({ entries, onClose, onDone, onToast }: BulkRena
 
   return (
     <div className="modal-backdrop">
-      <div className="modal modal-wide">
+      <div
+        ref={modalRef}
+        className="modal modal-wide"
+        onKeyDown={(e) =>
+          handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })
+        }
+      >
         <header className="modal-header">
           <span>{t('dialog.bulkRename.title')}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>
@@ -1413,31 +1430,8 @@ export function PropertiesDialog({ path, onClose, onToast }: PropertiesProps) {
     el?.focus();
   }, []);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onClose();
-      return;
-    }
-    const focusable = modalRef.current?.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
-    if (!focusable || focusable.length === 0) return;
-    const list = Array.from(focusable);
-    const idx = list.indexOf(e.target as HTMLElement);
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next = idx >= 0 ? (idx + 1) % list.length : 0;
-      list[next]?.focus();
-      return;
-    }
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const next = idx >= 0 ? (idx - 1 + list.length) % list.length : list.length - 1;
-      list[next]?.focus();
-      return;
-    }
-  };
+  const handleKeyDown = (e: React.KeyboardEvent) =>
+    handleModalKeyDown(e, modalRef.current, { onClose });
 
   return (
     <div className="modal-backdrop">
