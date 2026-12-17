@@ -1,0 +1,169 @@
+// Renders the modal for the active dialog and owns the simple prompt-style
+// submissions (mkdir / new file / rename). File-operation dialogs handle their
+// own async work and report back via callbacks.
+
+import {
+  ArchiveDialog,
+  BulkRenameDialog,
+  CopyMoveDialog,
+  DeleteDialog,
+  PromptDialog,
+} from './dialogs';
+import type { BulkRenameEntry } from './dialogs';
+import { api } from '../api';
+import { useI18n } from '../i18n';
+import type { ViewerState } from '../types';
+import { baseName, joinPath } from '../utils';
+
+export type Dialog =
+  | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string }
+  | { kind: 'archive'; sources: string[]; dest: string }
+  | { kind: 'mkdir'; base: string }
+  | { kind: 'newfile'; base: string }
+  | { kind: 'rename'; base: string; source: string }
+  | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
+  | { kind: 'delete'; targets: string[]; names: string[] };
+
+interface DialogHostProps {
+  dialog: Dialog | null;
+  /** Directory new entries are created in and renames happen relative to. */
+  dir: string;
+  onClose: () => void;
+  onRefresh: () => void;
+  onRefreshBoth: () => void;
+  onOpenViewer: (state: ViewerState) => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+export default function DialogHost({
+  dialog,
+  dir,
+  onClose,
+  onRefresh,
+  onRefreshBoth,
+  onOpenViewer,
+  onToast,
+}: DialogHostProps) {
+  const { t } = useI18n();
+
+  const onCreateFolder = async (value: string) => {
+    const target = joinPath(dir, value);
+    const res = await api.mkdir(target);
+    if (!res.ok) {
+      onToast(res.error ?? t('toast.mkdirFailed'), 'error');
+    }
+    onClose();
+    onRefresh();
+  };
+
+  const onCreateFile = async (value: string) => {
+    const target = joinPath(dir, value);
+    if (await api.exists(target)) {
+      onToast(t('toast.fileExists'), 'error');
+      return;
+    }
+    const err = await api.write(target, '');
+    if (err) {
+      onToast(err, 'error');
+      return;
+    }
+    onClose();
+    onRefresh();
+    onOpenViewer({ path: target, name: baseName(target), edit: true, virtual: false });
+  };
+
+  const onRename = async (value: string) => {
+    if (!dialog || dialog.kind !== 'rename') {
+      return;
+    }
+    const target = joinPath(dir, value);
+    if (target === dialog.source) {
+      onClose();
+      return;
+    }
+    const res = await api.rename(dialog.source, target);
+    if (!res.ok) {
+      onToast(res.error ?? t('toast.renameFailed'), 'error');
+      return;
+    }
+    onClose();
+    onRefresh();
+  };
+
+  return (
+    <>
+      {dialog?.kind === 'copymove' ? (
+        <CopyMoveDialog
+          op={dialog.op}
+          sources={dialog.sources}
+          initialDest={dialog.dest}
+          onClose={onClose}
+          onDone={onRefreshBoth}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'archive' ? (
+        <ArchiveDialog
+          sources={dialog.sources}
+          initialPath={dialog.dest}
+          onClose={onClose}
+          onDone={onRefresh}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'mkdir' ? (
+        <PromptDialog
+          title={t('dialog.newFolder.title')}
+          label={t('dialog.newFolder.label')}
+          defaultValue={dialog.base}
+          submitLabel={t('common.create')}
+          onSubmit={(v) => void onCreateFolder(v)}
+          onClose={onClose}
+        />
+      ) : null}
+
+      {dialog?.kind === 'newfile' ? (
+        <PromptDialog
+          title={t('dialog.newFile.title')}
+          label={t('dialog.newFile.label')}
+          defaultValue={dialog.base}
+          submitLabel={t('common.create')}
+          onSubmit={(v) => void onCreateFile(v)}
+          onClose={onClose}
+        />
+      ) : null}
+
+      {dialog?.kind === 'rename' ? (
+        <PromptDialog
+          title={t('dialog.rename.title')}
+          label={t('dialog.rename.label')}
+          defaultValue={dialog.base}
+          submitLabel={t('common.rename')}
+          onSubmit={(v) => void onRename(v)}
+          onClose={onClose}
+        />
+      ) : null}
+
+      {dialog?.kind === 'bulkrename' ? (
+        <BulkRenameDialog
+          entries={dialog.entries}
+          onClose={onClose}
+          onDone={onRefresh}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'delete' ? (
+        <DeleteDialog
+          targets={dialog.targets}
+          names={dialog.names}
+          onClose={onClose}
+          onDone={onRefreshBoth}
+          onToast={onToast}
+        />
+      ) : null}
+    </>
+  );
+}

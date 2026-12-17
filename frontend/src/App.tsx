@@ -1,45 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, isWails } from './api';
 import { useI18n } from './i18n';
-import { THEMES, applyTheme, detectTheme, persistTheme } from './theme';
+import { applyTheme, detectTheme, persistTheme } from './theme';
 import type { Theme } from './theme';
 import Panel from './components/Panel';
 import TerminalPanel from './components/TerminalPanel';
 import Viewer from './components/Viewer';
 import Finder from './components/Finder';
-import { BulkRenameDialog, CopyMoveDialog, ArchiveDialog, DeleteDialog, PromptDialog } from './components/dialogs';
-import type { BulkRenameEntry } from './components/dialogs';
+import DialogHost from './components/DialogHost';
+import type { Dialog } from './components/DialogHost';
+import HotkeyBar from './components/HotkeyBar';
 import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
 import { CommandPalette } from './components/CommandPalette';
-import type { Command as PaletteCommand } from './components/CommandPalette';
-import {
-  ArrowLeftRight,
-  ArrowUp,
-  ArrowUpDown,
-  Bookmark as BookmarkIcon,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Command as CommandIcon,
-  Copy,
-  Eye,
-  FileArchive,
-  FilePlus,
-  FolderPlus,
-  HardDrive,
-  Languages,
-  Menu,
-  Palette as PaletteIcon,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Scissors,
-  Search,
-  Star,
-  Terminal as TerminalIcon,
-  Trash2,
-  X,
-} from 'lucide-react';
 import type { Row } from './components/FileTable';
 import type {
   AppConfig,
@@ -50,7 +22,6 @@ import type {
   Session,
   Side,
   SortKey,
-  SessionTab,
   TabState,
   ViewerState,
 } from './types';
@@ -65,121 +36,19 @@ import {
   sortEntries,
   uid,
 } from './utils';
-
-// ---------------------------------------------------------------- helpers
-
-function makeTab(path: string): TabState {
-  return {
-    id: uid(),
-    path,
-    history: [path],
-    histIndex: 0,
-    cursor: 0,
-    cursorMem: {},
-    selected: [],
-    filter: '',
-    sort: { key: 'name', dir: 1 },
-    entries: [],
-    error: '',
-    loading: true,
-  };
-}
-
-function makePanel(path: string): PanelState {
-  return { tabs: [makeTab(path)], active: 0 };
-}
-
-// tabFromSession rebuilds a tab from persisted state. The cursor is an index
-// into the (sorted) rows, seeded into cursorMem so load() restores it once the
-// directory listing arrives.
-function tabFromSession(st: SessionTab, fallbackPath: string): TabState {
-  const path = st.path || fallbackPath;
-  const tab = makeTab(path);
-  if (st.sort) {
-    tab.sort = st.sort;
-  }
-  if (typeof st.cursor === 'number' && st.cursor > 0) {
-    tab.cursor = st.cursor;
-    tab.cursorMem[path] = st.cursor;
-  }
-  return tab;
-}
-
-function buildPanel(sessTabs: SessionTab[], fallbackPath: string): PanelState {
-  const valid = sessTabs.filter((t) => t.path);
-  const tabs = (valid.length > 0 ? valid : [{ path: fallbackPath }]).map((t) =>
-    tabFromSession(t, fallbackPath),
-  );
-  return { tabs, active: 0 };
-}
-
-function buildSession(panels: Record<Side, PanelState>): Session {
-  const tabToSession = (t: TabState): SessionTab => ({
-    path: t.path,
-    sort: t.sort,
-    cursor: t.cursor,
-  });
-  return {
-    left: panels.left.tabs.map(tabToSession),
-    right: panels.right.tabs.map(tabToSession),
-    activeLeft: panels.left.active,
-    activeRight: panels.right.active,
-  };
-}
-
-function updateTabIn(prev: PanelState, tabId: string, fn: (t: TabState) => TabState): PanelState {
-  return {
-    ...prev,
-    tabs: prev.tabs.map((t) => (t.id === tabId ? fn(t) : t)),
-  };
-}
-
-function rowsFor(panel: PanelState | undefined): Row[] {
-  if (!panel) {
-    return [];
-  }
-  const tab = panel.tabs[panel.active];
-  if (!tab) {
-    return [];
-  }
-  const lower = tab.filter.toLowerCase();
-  const filtered = lower ? tab.entries.filter((e) => e.name.toLowerCase().includes(lower)) : tab.entries;
-  const sorted = sortEntries(filtered, tab.sort.key, tab.sort.dir);
-  const rows: Row[] = sorted.map((entry) => ({ entry, parent: false }));
-  if (parentOf(tab.path)) {
-    rows.unshift({ entry: null, parent: true });
-  }
-  return rows;
-}
-
-function activeTabOf(panel: PanelState | undefined): TabState | undefined {
-  return panel?.tabs[panel.active];
-}
-
-// cursorRowClientPoint returns the physical-pixel client coordinates of the
-// active row, used to anchor the native context menu when invoked by keyboard.
-function cursorRowClientPoint(side: Side, cursor: number): { x: number; y: number } {
-  const dpr = window.devicePixelRatio || 1;
-  const panelEl = document.querySelector(`.panel[data-side="${side}"]`);
-  const rowEl = panelEl?.querySelector<HTMLElement>(`[data-row-index="${cursor}"]`);
-  if (rowEl) {
-    const r = rowEl.getBoundingClientRect();
-    return {
-      x: Math.round((r.left + 24) * dpr),
-      y: Math.round((r.top + r.height / 2) * dpr),
-    };
-  }
-  return { x: -1, y: -1 };
-}
-
-type Dialog =
-  | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string }
-  | { kind: 'archive'; sources: string[]; dest: string }
-  | { kind: 'mkdir'; base: string }
-  | { kind: 'newfile'; base: string }
-  | { kind: 'rename'; base: string; source: string }
-  | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
-  | { kind: 'delete'; targets: string[]; names: string[] };
+import {
+  activeTabOf,
+  buildPanel,
+  buildSession,
+  makePanel,
+  makeTab,
+  rowsFor,
+  updateTabIn,
+} from './lib/panelState';
+import { cursorRowClientPoint, focusPanelBody } from './lib/dom';
+import { buildCommands } from './lib/commands';
+import type { CommandActions } from './lib/commands';
+import { useGlobalKeys } from './hooks/useGlobalKeys';
 
 // --------------------------------------------------------------------- app
 
@@ -208,7 +77,6 @@ export default function App() {
 
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
-  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const saveTimer = useRef<number | undefined>(undefined);
 
   // Apply the theme to <html> and persist it whenever it changes.
@@ -857,16 +725,10 @@ export default function App() {
     [panels],
   );
 
-  const focusActivePanel = useCallback((s: Side) => {
-    requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(`.panel[data-side="${s}"] .panel-body`)?.focus();
-    });
-  }, []);
-
   const closeTerminal = useCallback(() => {
     setTerminalOpen(false);
-    focusActivePanel(side);
-  }, [focusActivePanel, side]);
+    focusPanelBody(side);
+  }, [side]);
 
   const toggleTerminal = useCallback(() => {
     if (terminalOpen) {
@@ -883,283 +745,52 @@ export default function App() {
 
   // -------------------------------------------------------- keyboard core
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (viewer || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen) {
-      return; // overlays own their keys
-    }
-    // Ctrl+` toggles the embedded terminal. The backtick key is also matched by
-    // its physical code and by the Russian "ё" so any layout works.
-    if (
-      (e.ctrlKey || e.metaKey) &&
-      (e.code === 'Backquote' || e.key === '`' || e.key === '~' || e.key === 'ё' || e.key === 'Ё')
-    ) {
-      e.preventDefault();
-      toggleTerminal();
-      return;
-    }
-    // While the terminal is focused it owns every other key: the shell handles
-    // typing, Escape, function keys and so on.
-    if (terminalOpen && (e.target as HTMLElement | null)?.closest('.terminal-panel')) {
-      return;
-    }
-    const target = e.target as HTMLElement | null;
-    if (target?.dataset.pathInput === 'true') {
-      return; // the path field owns its keys (copy/paste, Enter to open)
-    }
-    const inInput =
-      target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || Boolean(target?.isContentEditable);
-    const isFunctionKey = /^F\d{1,2}$/.test(e.key);
-    const hasMod = e.ctrlKey || e.altKey || e.metaKey;
+  const openCommands = useCallback(() => setCommandOpen(true), []);
 
-    if (inInput && !isFunctionKey && !hasMod) {
-      return; // let the filter input handle typing
-    }
-
-    const rows = rowsFor(panels[side]);
-    const ctrl = e.ctrlKey;
-
-    if (ctrl && (e.key === 'p' || e.key === 'P')) {
-      e.preventDefault();
-      setCommandOpen(true);
-      return;
-    }
-    if (ctrl && (e.key === 'l' || e.key === 'L')) {
-      e.preventDefault();
-      setPathEditTick((x) => x + 1);
-      return;
-    }
-    if (e.key === 'Tab' && !ctrl) {
-      e.preventDefault();
-      setSide(otherSide);
-      return;
-    }
-    if (ctrl && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp')) {
-      e.preventDefault();
-      cycleTab(side, e.key === 'PageUp' || e.shiftKey ? -1 : 1);
-      return;
-    }
-    if (ctrl && !e.shiftKey && (e.key === 't' || e.key === 'T')) {
-      e.preventDefault();
-      newTab(side);
-      return;
-    }
-    if (ctrl && !e.shiftKey && (e.key === 'w' || e.key === 'W')) {
-      e.preventDefault();
-      closeTab(side);
-      return;
-    }
-    if (ctrl && (e.key === 'd' || e.key === 'D')) {
-      e.preventDefault();
-      if (e.shiftKey) {
-        bmCurrent();
-      } else {
-        setBookmarksOpen(true);
-      }
-      return;
-    }
-    if (ctrl && (e.key === 'a' || e.key === 'A')) {
-      e.preventDefault();
-      if (e.shiftKey) {
-        clearSelection(side);
-      } else {
-        selectAll(side);
-      }
-      return;
-    }
-    if (ctrl && (e.key === 'r' || e.key === 'R')) {
-      e.preventDefault();
-      refresh(side);
-      return;
-    }
-    if (ctrl && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      e.preventDefault();
-      // Navigate the active panel to the other panel's path (TC style).
-      const src = activeTabOf(panels[e.key === 'ArrowLeft' ? 'left' : 'right']);
-      if (src) {
-        goTo(side, src.path);
-      }
-      return;
-    }
-    if (e.altKey && !ctrl && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      e.preventDefault();
-      historyGo(side, e.key === 'ArrowLeft' ? -1 : 1);
-      return;
-    }
-    if (e.altKey && (e.key === 'F1' || e.key === 'F2')) {
-      e.preventDefault();
-      setDrivesMenu(e.key === 'F1' ? 'left' : 'right');
-      return;
-    }
-    if (e.altKey && e.key === 'F7') {
-      e.preventDefault();
-      setFinderOpen(true);
-      return;
-    }
-    if (e.altKey && e.key === 'F5') {
-      e.preventDefault();
-      startArchive();
-      return;
-    }
-    // Shift+F10 and the dedicated Menu key open the native context menu.
-    if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
-      e.preventDefault();
-      openCursorContextMenu();
-      return;
-    }
-
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault();
-        moveCursor(side, 1);
-        return;
-      case 'ArrowUp':
-        e.preventDefault();
-        moveCursor(side, -1);
-        return;
-      case 'PageDown':
-        e.preventDefault();
-        moveCursor(side, 15);
-        return;
-      case 'PageUp':
-        e.preventDefault();
-        moveCursor(side, -15);
-        return;
-      case 'Home':
-        e.preventDefault();
-        setCursor(side, 0);
-        return;
-      case 'End':
-        e.preventDefault();
-        setCursor(side, rows.length - 1);
-        return;
-      case 'Enter': {
-        e.preventDefault();
-        const row = rows[tab.cursor];
-        if (row) {
-          activateRow(side, row);
-        }
-        return;
-      }
-      case 'Backspace':
-        e.preventDefault();
-        goUp(side);
-        return;
-      case 'Insert':
-      case ' ': {
-        e.preventDefault();
-        toggleSelectAtCursor(side);
-        return;
-      }
-      case 'Escape':
-        e.preventDefault();
-        clearSelection(side);
-        return;
-      case 'F2':
-        e.preventDefault();
-        refresh(side);
-        return;
-      case 'F3':
-        e.preventDefault();
-        openViewer(false);
-        return;
-      case 'F4':
-        e.preventDefault();
-        if (e.shiftKey) {
-          startNewFile();
-        } else {
-          openViewer(true);
-        }
-        return;
-      case 'F5':
-        e.preventDefault();
-        startCopyMove('copy', e.shiftKey);
-        return;
-      case 'F6':
-        e.preventDefault();
-        if (e.shiftKey) {
-          if (tab.selected.length >= 2) {
-            startBulkRename();
-          } else {
-            startRename();
-          }
-        } else {
-          startCopyMove('move', false);
-        }
-        return;
-      case 'F7':
-        e.preventDefault();
-        startMkdir();
-        return;
-      case 'F8':
-      case 'Delete':
-        e.preventDefault();
-        startDelete();
-        return;
-      default:
-        break;
-    }
-
-    // Quick search: a printable character focuses the filter input.
-    if (!hasMod && e.key.length === 1 && e.key.charCodeAt(0) >= 32) {
-      const ref = side === 'left' ? leftFilterRef : rightFilterRef;
-      ref.current?.focus();
-      setFilter(side, e.key);
-      e.preventDefault();
-    }
-  };
-
-  keyHandlerRef.current = onKeyDown;
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => keyHandlerRef.current(e);
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
-  // ------------------------------------------------------------- dialogs
-
-  const onMkdirSubmit = async (value: string) => {
-    const target = joinPath(tab.path, value);
-    const res = await api.mkdir(target);
-    if (!res.ok) {
-      addToast(res.error ?? t('toast.mkdirFailed'), 'error');
-    }
-    setDialog(null);
-    refresh(side);
-  };
-
-  const onNewFileSubmit = async (value: string) => {
-    const target = joinPath(tab.path, value);
-    if (await api.exists(target)) {
-      addToast(t('toast.fileExists'), 'error');
-      return;
-    }
-    const err = await api.write(target, '');
-    if (err) {
-      addToast(err, 'error');
-      return;
-    }
-    setDialog(null);
-    refresh(side);
-    setViewer({ path: target, name: baseName(target), edit: true, virtual: false });
-  };
-
-  const onRenameSubmit = async (value: string) => {
-    if (!dialog || dialog.kind !== 'rename') {
-      return;
-    }
-    const target = joinPath(tab.path, value);
-    if (target === dialog.source) {
-      setDialog(null);
-      return;
-    }
-    const res = await api.rename(dialog.source, target);
-    if (!res.ok) {
-      addToast(res.error ?? t('toast.renameFailed'), 'error');
-      return;
-    }
-    setDialog(null);
-    refresh(side);
-  };
+  useGlobalKeys({
+    overlayOpen: Boolean(
+      viewer || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
+    ),
+    terminalOpen,
+    side,
+    otherSide,
+    panels,
+    leftFilterRef,
+    rightFilterRef,
+    actions: {
+      toggleTerminal,
+      openCommands,
+      editPath: () => setPathEditTick((x) => x + 1),
+      focusSide: setSide,
+      openBookmarks: () => setBookmarksOpen(true),
+      openDrivesMenu: setDrivesMenu,
+      openFinder: () => setFinderOpen(true),
+      cycleTab,
+      newTab,
+      closeTab,
+      addBookmarkCurrent: bmCurrent,
+      clearSelection,
+      selectAll,
+      refresh,
+      goTo,
+      historyGo,
+      startArchive,
+      openContextMenu: openCursorContextMenu,
+      moveCursor,
+      setCursor,
+      activateRow,
+      goUp,
+      toggleSelectAtCursor,
+      openViewer,
+      startNewFile,
+      startCopyMove,
+      startBulkRename,
+      startRename,
+      startMkdir,
+      startDelete,
+      setFilter,
+    },
+  });
 
   // ------------------------------------------------------------- rendering
 
@@ -1201,304 +832,44 @@ export default function App() {
 
   // Command palette actions. Built fresh each render so the entries always
   // close over the current handlers, active side and language.
-  const commands: PaletteCommand[] = [
-    {
-      id: 'go-up',
-      group: t('palette.group.navigation'),
-      label: t('cmd.goUp'),
-      shortcut: 'Backspace',
-      icon: <ArrowUp size={14} />,
-      action: () => goUp(side),
-    },
-    {
-      id: 'go-to-path',
-      group: t('palette.group.navigation'),
-      label: t('cmd.editPath'),
-      shortcut: 'Ctrl+L',
-      icon: <Pencil size={14} />,
-      action: () => setPathEditTick((x) => x + 1),
-    },
-    {
-      id: 'switch-panel',
-      group: t('palette.group.navigation'),
-      label: t('cmd.switchPanel'),
-      shortcut: 'Tab',
-      icon: <ArrowLeftRight size={14} />,
-      action: () => setSide(otherSide),
-    },
-    {
-      id: 'focus-left',
-      group: t('palette.group.navigation'),
-      label: t('cmd.focusLeft'),
-      icon: <ChevronLeft size={14} />,
-      action: () => setSide('left'),
-    },
-    {
-      id: 'focus-right',
-      group: t('palette.group.navigation'),
-      label: t('cmd.focusRight'),
-      icon: <ChevronRight size={14} />,
-      action: () => setSide('right'),
-    },
-    {
-      id: 'refresh',
-      group: t('palette.group.navigation'),
-      label: t('cmd.refresh'),
-      shortcut: 'F2',
-      icon: <RefreshCw size={14} />,
-      action: () => refresh(side),
-    },
-    {
-      id: 'refresh-both',
-      group: t('palette.group.navigation'),
-      label: t('cmd.refreshBoth'),
-      icon: <RefreshCw size={14} />,
-      action: refreshBoth,
-    },
-    {
-      id: 'find',
-      group: t('palette.group.navigation'),
-      label: t('cmd.find'),
-      shortcut: 'Alt+F7',
-      icon: <Search size={14} />,
-      action: () => setFinderOpen(true),
-    },
-    {
-      id: 'drives-left',
-      group: t('palette.group.navigation'),
-      label: t('cmd.drivesLeft'),
-      shortcut: 'Alt+F1',
-      icon: <HardDrive size={14} />,
-      action: () => setDrivesMenu('left'),
-    },
-    {
-      id: 'drives-right',
-      group: t('palette.group.navigation'),
-      label: t('cmd.drivesRight'),
-      shortcut: 'Alt+F2',
-      icon: <HardDrive size={14} />,
-      action: () => setDrivesMenu('right'),
-    },
-    {
-      id: 'new-tab',
-      group: t('palette.group.tabs'),
-      label: t('cmd.newTab'),
-      shortcut: 'Ctrl+T',
-      icon: <Plus size={14} />,
-      action: () => newTab(side),
-    },
-    {
-      id: 'close-tab',
-      group: t('palette.group.tabs'),
-      label: t('cmd.closeTab'),
-      shortcut: 'Ctrl+W',
-      icon: <X size={14} />,
-      action: () => closeTab(side),
-    },
-    {
-      id: 'next-tab',
-      group: t('palette.group.tabs'),
-      label: t('cmd.nextTab'),
-      shortcut: 'Ctrl+Tab',
-      icon: <ChevronRight size={14} />,
-      action: () => cycleTab(side, 1),
-    },
-    {
-      id: 'prev-tab',
-      group: t('palette.group.tabs'),
-      label: t('cmd.prevTab'),
-      shortcut: 'Ctrl+Shift+Tab',
-      icon: <ChevronLeft size={14} />,
-      action: () => cycleTab(side, -1),
-    },
-    {
-      id: 'view',
-      group: t('palette.group.view'),
-      label: t('cmd.view'),
-      shortcut: 'F3',
-      icon: <Eye size={14} />,
-      action: () => openViewer(false),
-    },
-    {
-      id: 'edit',
-      group: t('palette.group.view'),
-      label: t('cmd.edit'),
-      shortcut: 'F4',
-      icon: <Pencil size={14} />,
-      action: () => openViewer(true),
-    },
-    {
-      id: 'copy',
-      group: t('palette.group.files'),
-      label: t('cmd.copy'),
-      shortcut: 'F5',
-      icon: <Copy size={14} />,
-      action: () => startCopyMove('copy', false),
-    },
-    {
-      id: 'move',
-      group: t('palette.group.files'),
-      label: t('cmd.move'),
-      shortcut: 'F6',
-      icon: <Scissors size={14} />,
-      action: () => startCopyMove('move', false),
-    },
-    {
-      id: 'archive',
-      group: t('palette.group.files'),
-      label: t('cmd.archive'),
-      shortcut: 'Alt+F5',
-      icon: <FileArchive size={14} />,
-      action: () => startArchive(),
-    },
-    {
-      id: 'new-folder',
-      group: t('palette.group.files'),
-      label: t('cmd.newFolder'),
-      shortcut: 'F7',
-      icon: <FolderPlus size={14} />,
-      action: startMkdir,
-    },
-    {
-      id: 'new-file',
-      group: t('palette.group.files'),
-      label: t('cmd.newFile'),
-      shortcut: 'Shift+F4',
-      icon: <FilePlus size={14} />,
-      action: startNewFile,
-    },
-    {
-      id: 'rename',
-      group: t('palette.group.files'),
-      label: t('cmd.rename'),
-      shortcut: 'Shift+F6',
-      icon: <Pencil size={14} />,
-      action: startRename,
-    },
-    {
-      id: 'bulk-rename',
-      group: t('palette.group.files'),
-      label: t('cmd.bulkRename'),
-      icon: <Pencil size={14} />,
-      action: startBulkRename,
-    },
-    {
-      id: 'delete',
-      group: t('palette.group.files'),
-      label: t('cmd.delete'),
-      shortcut: 'F8 / Del',
-      icon: <Trash2 size={14} />,
-      action: startDelete,
-    },
-    {
-      id: 'context-menu',
-      group: t('palette.group.view'),
-      label: t('cmd.contextMenu'),
-      shortcut: 'Shift+F10',
-      icon: <Menu size={14} />,
-      action: openCursorContextMenu,
-    },
-    {
-      id: 'toggle-terminal',
-      group: t('palette.group.view'),
-      label: t('cmd.toggleTerminal'),
-      shortcut: 'Ctrl+`',
-      icon: <TerminalIcon size={14} />,
-      hint: terminalOpen ? t('palette.current') : undefined,
-      action: toggleTerminal,
-    },
-    {
-      id: 'terminal-here',
-      group: t('palette.group.view'),
-      label: t('cmd.terminalHere'),
-      icon: <TerminalIcon size={14} />,
-      action: terminalHere,
-    },
-    {
-      id: 'select-all',
-      group: t('palette.group.files'),
-      label: t('cmd.selectAll'),
-      shortcut: 'Ctrl+A',
-      icon: <Check size={14} />,
-      action: () => selectAll(side),
-    },
-    {
-      id: 'clear-selection',
-      group: t('palette.group.files'),
-      label: t('cmd.clearSelection'),
-      shortcut: 'Esc',
-      icon: <X size={14} />,
-      action: () => clearSelection(side),
-    },
-    {
-      id: 'sort-name',
-      group: t('palette.group.files'),
-      label: t('cmd.sortName'),
-      icon: <ArrowUpDown size={14} />,
-      action: () => sortBy(side, 'name'),
-    },
-    {
-      id: 'sort-ext',
-      group: t('palette.group.files'),
-      label: t('cmd.sortExt'),
-      icon: <ArrowUpDown size={14} />,
-      action: () => sortBy(side, 'ext'),
-    },
-    {
-      id: 'sort-size',
-      group: t('palette.group.files'),
-      label: t('cmd.sortSize'),
-      icon: <ArrowUpDown size={14} />,
-      action: () => sortBy(side, 'size'),
-    },
-    {
-      id: 'sort-date',
-      group: t('palette.group.files'),
-      label: t('cmd.sortDate'),
-      icon: <ArrowUpDown size={14} />,
-      action: () => sortBy(side, 'date'),
-    },
-    {
-      id: 'show-bookmarks',
-      group: t('palette.group.bookmarks'),
-      label: t('cmd.showBookmarks'),
-      shortcut: 'Ctrl+D',
-      icon: <BookmarkIcon size={14} />,
-      action: () => setBookmarksOpen(true),
-    },
-    {
-      id: 'add-bookmark',
-      group: t('palette.group.bookmarks'),
-      label: t('cmd.addBookmark'),
-      shortcut: 'Ctrl+Shift+D',
-      icon: <Star size={14} />,
-      action: bmCurrent,
-    },
-    {
-      id: 'lang-ru',
-      group: t('palette.group.lang'),
-      label: t('cmd.langRu'),
-      hint: lang === 'ru' ? t('palette.current') : undefined,
-      icon: <Languages size={14} />,
-      action: () => setLang('ru'),
-    },
-    {
-      id: 'lang-en',
-      group: t('palette.group.lang'),
-      label: t('cmd.langEn'),
-      hint: lang === 'en' ? t('palette.current') : undefined,
-      icon: <Languages size={14} />,
-      action: () => setLang('en'),
-    },
-    ...THEMES.map((opt): PaletteCommand => ({
-      id: `theme-${opt.id}`,
-      group: t('palette.group.theme'),
-      label: t(opt.labelKey),
-      hint: theme === opt.id ? t('palette.current') : undefined,
-      icon: <PaletteIcon size={14} />,
-      action: () => setTheme(opt.id),
-    })),
-  ];
+  const commandActions: CommandActions = {
+    goUp: () => goUp(side),
+    editPath: () => setPathEditTick((x) => x + 1),
+    switchPanel: () => setSide(otherSide),
+    focusLeft: () => setSide('left'),
+    focusRight: () => setSide('right'),
+    refresh: () => refresh(side),
+    refreshBoth,
+    find: () => setFinderOpen(true),
+    drivesLeft: () => setDrivesMenu('left'),
+    drivesRight: () => setDrivesMenu('right'),
+    newTab: () => newTab(side),
+    closeTab: () => closeTab(side),
+    nextTab: () => cycleTab(side, 1),
+    prevTab: () => cycleTab(side, -1),
+    view: () => openViewer(false),
+    edit: () => openViewer(true),
+    copy: () => startCopyMove('copy', false),
+    move: () => startCopyMove('move', false),
+    archive: startArchive,
+    newFolder: startMkdir,
+    newFile: startNewFile,
+    rename: startRename,
+    bulkRename: startBulkRename,
+    del: startDelete,
+    contextMenu: openCursorContextMenu,
+    toggleTerminal,
+    terminalHere,
+    selectAll: () => selectAll(side),
+    clearSelection: () => clearSelection(side),
+    sort: (key) => sortBy(side, key),
+    showBookmarks: () => setBookmarksOpen(true),
+    addBookmark: bmCurrent,
+    setLang,
+    setTheme,
+  };
+
+  const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);
 
   return (
     <div className="app">
@@ -1515,49 +886,7 @@ export default function App() {
         onToast={addToast}
       />
 
-      <footer className="hotkey-bar">
-        <span>
-          <kbd>F3</kbd> {t('hotkey.view')}
-        </span>
-        <span>
-          <kbd>F4</kbd> {t('hotkey.edit')}
-        </span>
-        <span>
-          <kbd>F5</kbd> {t('hotkey.copy')}
-        </span>
-        <span>
-          <kbd>F6</kbd> {t('hotkey.move')}
-        </span>
-        <span>
-          <kbd>F7</kbd> {t('hotkey.mkdir')}
-        </span>
-        <span>
-          <kbd>F8</kbd> <kbd>Del</kbd> {t('hotkey.delete')}
-        </span>
-        <span>
-          <kbd>Shift+F10</kbd> {t('hotkey.contextMenu')}
-        </span>
-        <span>
-          <kbd>Ctrl+D</kbd> {t('hotkey.bookmarks')}
-        </span>
-        <span>
-          <kbd>Ctrl+T</kbd> {t('hotkey.tab')}
-        </span>
-        <span>
-          <kbd>Ctrl+`</kbd> {t('hotkey.terminal')}
-        </span>
-        <span className="hotkey-spacer" />
-        <span className="hotkey-note">{t('hotkey.note')}</span>
-        <button
-          className="cmdk-btn"
-          onClick={() => setCommandOpen(true)}
-          title={t('app.commands')}
-        >
-          <CommandIcon size={12} />
-          <span>{t('app.commands')}</span>
-          <kbd>Ctrl+P</kbd>
-        </button>
-      </footer>
+      <HotkeyBar onOpenCommands={openCommands} />
 
       {viewer ? (
         <Viewer
@@ -1573,78 +902,15 @@ export default function App() {
         />
       ) : null}
 
-      {dialog?.kind === 'copymove' ? (
-        <CopyMoveDialog
-          op={dialog.op}
-          sources={dialog.sources}
-          initialDest={dialog.dest}
-          onClose={() => setDialog(null)}
-          onDone={refreshBoth}
-          onToast={addToast}
-        />
-      ) : null}
-
-      {dialog?.kind === 'archive' ? (
-        <ArchiveDialog
-          sources={dialog.sources}
-          initialPath={dialog.dest}
-          onClose={() => setDialog(null)}
-          onDone={() => refresh(side)}
-          onToast={addToast}
-        />
-      ) : null}
-
-      {dialog?.kind === 'mkdir' ? (
-        <PromptDialog
-          title={t('dialog.newFolder.title')}
-          label={t('dialog.newFolder.label')}
-          defaultValue={dialog.base}
-          submitLabel={t('common.create')}
-          onSubmit={(v) => void onMkdirSubmit(v)}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-
-      {dialog?.kind === 'newfile' ? (
-        <PromptDialog
-          title={t('dialog.newFile.title')}
-          label={t('dialog.newFile.label')}
-          defaultValue={dialog.base}
-          submitLabel={t('common.create')}
-          onSubmit={(v) => void onNewFileSubmit(v)}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-
-      {dialog?.kind === 'rename' ? (
-        <PromptDialog
-          title={t('dialog.rename.title')}
-          label={t('dialog.rename.label')}
-          defaultValue={dialog.base}
-          submitLabel={t('common.rename')}
-          onSubmit={(v) => void onRenameSubmit(v)}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-
-      {dialog?.kind === 'bulkrename' ? (
-        <BulkRenameDialog
-          entries={dialog.entries}
-          onClose={() => setDialog(null)}
-          onDone={() => refresh(side)}
-          onToast={addToast}
-        />
-      ) : null}
-
-      {dialog?.kind === 'delete' ? (
-        <DeleteDialog
-          targets={dialog.targets}
-          names={dialog.names}
-          onClose={() => setDialog(null)}
-          onDone={refreshBoth}
-          onToast={addToast}
-        />
-      ) : null}
+      <DialogHost
+        dialog={dialog}
+        dir={tab.path}
+        onClose={() => setDialog(null)}
+        onRefresh={() => refresh(side)}
+        onRefreshBoth={refreshBoth}
+        onOpenViewer={setViewer}
+        onToast={addToast}
+      />
 
       {bookmarksOpen ? (
         <BookmarksMenu
