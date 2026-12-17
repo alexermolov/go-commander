@@ -23,7 +23,7 @@ func NewApp() *App {
 	return &App{
 		FS:       &FS{},
 		Ops:      NewOps(),
-		Viewer:   &Viewer{},
+		Viewer:   NewViewer(),
 		Config:   &ConfigService{},
 		Terminal: &Terminal{},
 		Network:  &Network{},

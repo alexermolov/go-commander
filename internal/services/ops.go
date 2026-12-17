@@ -367,6 +367,46 @@ func (s *Ops) Archive(req ArchiveRequest) OpResult {
 	}))
 }
 
+// ArchiveAdd adds a real file or directory into an existing archive.
+type ArchiveAdd struct {
+	Source  string `json:"source"`
+	DestDir string `json:"destDir"`
+}
+
+// ArchiveEditRequest describes edits to an existing archive: entries to
+// delete, rename or create, and real files/directories to add.
+type ArchiveEditRequest struct {
+	OpID    string       `json:"opId"`
+	Archive string       `json:"archive"`
+	Deletes []string     `json:"deletes"`
+	Renames []RenamePair `json:"renames"`
+	NewDirs []string     `json:"newDirs"`
+	Adds    []ArchiveAdd `json:"adds"`
+	Mode    string       `json:"mode"` // "ask" | "overwrite" | "skip"
+}
+
+// ArchiveEdit rewrites an existing archive (zip and the tar family) with the
+// requested changes applied. 7z and rar archives are read-only.
+func (s *Ops) ArchiveEdit(req ArchiveEditRequest) OpResult {
+	renames := make([]fsops.RenamePair, 0, len(req.Renames))
+	for _, r := range req.Renames {
+		renames = append(renames, fsops.RenamePair{Old: r.Old, New: r.New})
+	}
+	adds := make([]fsops.ArchiveAdd, 0, len(req.Adds))
+	for _, a := range req.Adds {
+		adds = append(adds, fsops.ArchiveAdd{Source: a.Source, DestDir: a.DestDir})
+	}
+	return resultFromErr(s.mgr.ArchiveEdit(fsops.ArchiveEditRequest{
+		OpID:    req.OpID,
+		Archive: req.Archive,
+		Deletes: req.Deletes,
+		Renames: renames,
+		NewDirs: req.NewDirs,
+		Adds:    adds,
+		Mode:    req.Mode,
+	}))
+}
+
 // ExtractRequest describes an archive-extraction request.
 type ExtractRequest struct {
 	OpID    string   `json:"opId"`

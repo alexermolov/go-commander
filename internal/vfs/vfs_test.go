@@ -165,8 +165,8 @@ func TestListArchives(t *testing.T) {
 				t.Errorf("inner docs listing = [%s], missing guide.txt", names)
 			}
 			for _, e := range entries {
-				if e.Name == "nested.zip" && e.IsArchive {
-					t.Errorf("nested archive entry must not be marked enterable")
+				if e.Name == "nested.zip" && !e.IsArchive {
+					t.Errorf("nested archive entry must be marked enterable")
 				}
 			}
 		})

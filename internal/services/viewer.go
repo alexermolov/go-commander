@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 
 	"go-commander/internal/fsops"
@@ -16,6 +17,19 @@ import (
 // Viewer is the bound service backing the built-in file viewer/editor.
 type Viewer struct {
 	service
+
+	// mgr runs archive edits when saving into an archive.
+	mgr *fsops.Manager
+}
+
+// NewViewer creates the viewer service with an operations manager for saving
+// into archives (progress events are emitted like any other operation).
+func NewViewer() *Viewer {
+	v := &Viewer{}
+	v.mgr = fsops.NewManager(func(p fsops.Progress) {
+		v.emit("op:progress", p)
+	})
+	return v
 }
 
 // ReadRequest describes a viewer read request.
@@ -90,12 +104,13 @@ func readDocument(r io.Reader, info fs.FileInfo, mime string) (textview.Result, 
 	return res, nil
 }
 
-// Write saves content to a real file (editing is not supported inside
-// archives) or to a network location. Missing parent directories are created
-// so "Save as" can target a new location.
+// Write saves content to a real file, to a file inside an editable archive
+// (zip and the tar family; the archive is rewritten with the entry replaced)
+// or to a network location. Missing parent directories are created so "Save
+// as" can target a new location.
 func (s *Viewer) Write(vpath, content string) string {
 	if vfs.IsVirtual(vpath) {
-		return fsops.ErrVirtual.Error()
+		return s.writeVirtual(vpath, []byte(content))
 	}
 	if vfs.IsRemote(vpath) {
 		return s.writeRemote(vpath, []byte(content))
@@ -104,6 +119,38 @@ func (s *Viewer) Write(vpath, content string) string {
 		return err.Error()
 	}
 	if err := os.WriteFile(vpath, []byte(content), 0o644); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// writeVirtual saves content into a file inside an archive by rewriting the
+// archive with the entry replaced (creating it when missing). Editing nested
+// archives and read-only formats (7z, rar) fails with a descriptive error.
+func (s *Viewer) writeVirtual(vpath string, content []byte) string {
+	archive, inner, err := vfs.EditTarget(vpath)
+	if err != nil {
+		return err.Error()
+	}
+	if inner == "" {
+		return "cannot write to the archive root"
+	}
+	dir, err := os.MkdirTemp("", "go-commander-save-")
+	if err != nil {
+		return err.Error()
+	}
+	defer os.RemoveAll(dir)
+	// The temp file keeps the target's name so the add lands on the entry.
+	tmp := filepath.Join(dir, filepath.Base(inner))
+	if err := os.WriteFile(tmp, content, 0o644); err != nil {
+		return err.Error()
+	}
+	if err := s.mgr.ArchiveEdit(fsops.ArchiveEditRequest{
+		OpID:    "viewer-save",
+		Archive: archive,
+		Adds:    []fsops.ArchiveAdd{{Source: tmp, DestDir: path.Dir(inner)}},
+		Mode:    "overwrite",
+	}); err != nil {
 		return err.Error()
 	}
 	return ""

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"go-commander/internal/fsops"
 	"go-commander/internal/remote"
@@ -25,23 +28,31 @@ type FS struct {
 	// tempDirs tracks directories extracted from archives for OpenWith and
 	// ContextMenu so they can be removed when the app shuts down.
 	tempDirs []string
+
+	// pwMu guards pwPending: password prompts awaiting the user's answer.
+	pwMu      sync.Mutex
+	pwPending map[string]chan string
+	pwSeq     atomic.Int64
 }
 
-// startup stores the Wails context and starts the directory watcher, which
-// reports external changes through the "fs:changed" event.
+// startup stores the Wails context, starts the directory watcher and installs
+// the archive-password prompt into the vfs layer.
 func (s *FS) startup(ctx context.Context) {
 	s.service.startup(ctx)
+	s.pwPending = make(map[string]chan string)
+	vfs.AskPassword = s.askPassword
 	s.watcher = newDirWatcher(func(dir string) {
 		s.emit("fs:changed", FsChangedEvent{Dir: dir})
 	})
 }
 
-// close stops the directory watcher and removes archive files extracted during
-// the session, if any.
+// close stops the directory watcher, removes archive files extracted during
+// the session and the temp copies of nested archives, if any.
 func (s *FS) close() {
 	if s.watcher != nil {
 		s.watcher.close()
 	}
+	vfs.CloseNestedCache()
 	s.mu.Lock()
 	dirs := s.tempDirs
 	s.tempDirs = nil
@@ -61,6 +72,64 @@ func (s *FS) Watch(paths []string) string {
 	}
 	s.watcher.set(paths)
 	return ""
+}
+
+// PasswordPromptEvent is emitted when a password-protected archive (7z, rar)
+// needs a password to continue reading.
+type PasswordPromptEvent struct {
+	ID   string `json:"id"`
+	Name string `json:"name"` // archive file name to show in the prompt
+}
+
+// askPassword prompts the user for an archive password through the
+// "fs:password" event and blocks until the answer arrives through
+// ResolvePassword. An empty answer means the user cancelled the prompt.
+// It is installed into the vfs layer at startup.
+func (s *FS) askPassword(ctx context.Context, realPath string) (string, bool) {
+	if s.ctx == nil {
+		return "", false
+	}
+	id := fmt.Sprintf("pw-%d-%d", s.pwSeq.Add(1), time.Now().UnixNano())
+	ch := make(chan string, 1)
+	s.pwMu.Lock()
+	if s.pwPending == nil {
+		s.pwPending = make(map[string]chan string)
+	}
+	s.pwPending[id] = ch
+	s.pwMu.Unlock()
+	defer func() {
+		s.pwMu.Lock()
+		delete(s.pwPending, id)
+		s.pwMu.Unlock()
+	}()
+	s.emit("fs:password", PasswordPromptEvent{ID: id, Name: filepath.Base(realPath)})
+	select {
+	case pw := <-ch:
+		if pw == "" {
+			return "", false
+		}
+		return pw, true
+	case <-ctx.Done():
+		return "", false
+	}
+}
+
+// ResolvePassword delivers the password entered by the user for a pending
+// prompt; an empty password cancels it. It reports whether a pending prompt
+// was waiting.
+func (s *FS) ResolvePassword(id, password string) bool {
+	s.pwMu.Lock()
+	ch, ok := s.pwPending[id]
+	s.pwMu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- password:
+		return true
+	default:
+		return false
+	}
 }
 
 // ListResult is returned by List.
@@ -246,11 +315,11 @@ func (s *FS) Stat(vpath string) PathInfo {
 		Virtual: vfs.IsVirtual(vpath),
 		Name:    filepath.Base(strings.TrimRight(vpath, `/\\`)),
 	}
-	realPath, inner, isReal := vfs.Resolve(vpath)
+	realPath, _, isReal := vfs.Resolve(vpath)
 	if isReal {
 		s.fillReal(&info, realPath)
 	} else {
-		s.fillVirtual(&info, realPath, inner)
+		s.fillVirtual(&info, vpath)
 	}
 	if info.Name == "" || info.Name == "." {
 		info.Name = realPath
@@ -364,16 +433,15 @@ func (s *FS) fillReal(info *PathInfo, realPath string) {
 	}
 }
 
-func (s *FS) fillVirtual(info *PathInfo, realPath, inner string) {
-	fsys, err := vfs.FileSystemFor(s.context(), realPath)
+func (s *FS) fillVirtual(info *PathInfo, vpath string) {
+	// Enter the final component when it names an archive and the path ends
+	// with a separator (stat'ing an archive root as a directory).
+	enterRoot := strings.HasSuffix(vpath, "/") || strings.HasSuffix(vpath, `\`)
+	fsys, root, err := vfs.OpenVirtual(s.context(), vpath, enterRoot)
 	if err != nil {
 		info.Error = err.Error()
 		return
 	}
-	if inner == "" {
-		inner = "."
-	}
-	root := filepath.ToSlash(inner)
 	st, err := fs.Stat(fsys, root)
 	if err != nil {
 		info.Error = err.Error()

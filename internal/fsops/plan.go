@@ -2,7 +2,6 @@ package fsops
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -125,12 +124,13 @@ func buildPlan(ctx context.Context, vpath string) (*sourcePlan, error) {
 		return sp, nil
 	}
 
-	// Inside an archive.
-	fsys, err := vfs.FileSystemFor(ctx, realPath)
+	// Inside an archive (nested archives included; a trailing separator makes
+	// a final archive-named entry its root, as extraction uses).
+	enterRoot := strings.HasSuffix(vpath, "/") || strings.HasSuffix(vpath, `\`)
+	fsys, inner, err := vfs.OpenVirtual(ctx, vpath, enterRoot)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", realPath, err)
+		return nil, err
 	}
-	inner := filepath.ToSlash(innerPath)
 	info, err := fs.Stat(fsys, inner)
 	if err != nil {
 		return nil, err

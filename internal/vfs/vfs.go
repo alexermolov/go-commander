@@ -7,7 +7,12 @@
 // The path component that names an archive file switches the remainder of
 // the path into that archive. The root of an archive is denoted by a
 // trailing separator (e.g. "C:\dir\archive.zip\").
-// Nested archives are not supported.
+// Nested archives (an archive inside an archive) are traversed read-only:
+// the inner archive is materialized into a temp file when entered. Editing
+// archives (add/delete/update of entries) is implemented in fsops for
+// formats with a writer (zip and the tar family); 7z and rar are read-only.
+// Password-protected 7z and rar archives prompt for a password through the
+// AskPassword hook.
 package vfs
 
 import (
@@ -35,7 +40,7 @@ type Entry struct {
 	Mode      string `json:"mode"`
 	ModTime   int64  `json:"modTime"` // unix millis
 	IsDir     bool   `json:"isDir"`
-	IsArchive bool   `json:"isArchive"` // enterable as a folder (real fs archives only)
+	IsArchive bool   `json:"isArchive"` // enterable as a folder (real fs archives and nested archives)
 	IsSymlink bool   `json:"isSymlink"`
 	Real      bool   `json:"real"`  // lives on the real file system (not inside an archive)
 	Attrs     string `json:"attrs"` // Windows attributes: R, H, S, A (empty elsewhere/in archives)
@@ -168,23 +173,25 @@ func resolveReal(vpath string) (string, string, bool) {
 	return realPath, innerPath, false
 }
 
-// ListDir lists a real directory or a directory inside an archive.
-// Entries are sorted: directories first, then case-insensitive by name.
-// When showHidden is true (the default is false), entries carrying the hidden
-// or system attribute are included on the real file system.
+// ListDir lists a real directory or a directory inside an archive (nested
+// archives included). Entries are sorted: directories first, then
+// case-insensitive by name. When showHidden is true (the default is false),
+// entries carrying the hidden or system attribute are included on the real
+// file system.
 func ListDir(ctx context.Context, vpath string, showHidden ...bool) ([]Entry, error) {
 	if IsRemote(vpath) {
 		return listRemote(ctx, vpath)
 	}
-	realPath, innerPath, real := resolveReal(vpath)
+	realPath, _, real := resolveReal(vpath)
 	if real {
 		return listReal(realPath, len(showHidden) > 0 && showHidden[0])
 	}
-	fsys, err := FileSystemFor(ctx, realPath)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", realPath, err)
-	}
-	des, err := fs.ReadDir(fsys, filepath.ToSlash(innerPath))
+	var des []fs.DirEntry
+	err := virtualOp(ctx, vpath, true, func(fsys fs.FS, inner string) error {
+		var err error
+		des, err = fs.ReadDir(fsys, inner)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +247,7 @@ func entryFrom(name string, info fs.FileInfo, real bool, fullPath string) Entry 
 		Mode:      mode.String(),
 		ModTime:   info.ModTime().UnixMilli(),
 		IsDir:     info.IsDir(),
-		IsArchive: real && !info.IsDir() && IsEnterableName(name),
+		IsArchive: !info.IsDir() && IsEnterableName(name),
 		IsSymlink: real && mode&os.ModeSymlink != 0,
 		Real:      real,
 		Ext:       strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")),
@@ -261,17 +268,15 @@ func sortEntries(entries []Entry) {
 	})
 }
 
-// OpenFile opens a real file, a file inside an archive or a file on a
-// network location for reading and returns its FileInfo.
+// OpenFile opens a real file, a file inside an archive (nested archives
+// included) or a file on a network location for reading and returns its
+// FileInfo.
 func OpenFile(ctx context.Context, vpath string) (io.ReadCloser, fs.FileInfo, error) {
 	if IsRemote(vpath) {
 		return openRemote(ctx, vpath)
 	}
-	realPath, innerPath, real := resolveReal(vpath)
+	realPath, _, real := resolveReal(vpath)
 	if real {
-		if innerPath == "" {
-			innerPath = ""
-		}
 		f, err := openLocalFile(realPath)
 		if err != nil {
 			return nil, nil, err
@@ -287,11 +292,12 @@ func OpenFile(ctx context.Context, vpath string) (io.ReadCloser, fs.FileInfo, er
 		}
 		return f, info, nil
 	}
-	fsys, err := FileSystemFor(ctx, realPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", realPath, err)
-	}
-	f, err := fsys.Open(filepath.ToSlash(innerPath))
+	var f fs.File
+	err := virtualOp(ctx, vpath, false, func(fsys fs.FS, inner string) error {
+		var err error
+		f, err = fsys.Open(inner)
+		return err
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -303,8 +309,9 @@ func OpenFile(ctx context.Context, vpath string) (io.ReadCloser, fs.FileInfo, er
 	return f, info, nil
 }
 
-// Stat returns an Entry describing the virtual path (real, in-archive or on
-// a network location).
+// Stat returns an Entry describing the virtual path (real, in-archive —
+// nested archives included — or on a network location). A path ending with
+// a separator that names an archive file stats that archive's root.
 func Stat(ctx context.Context, vpath string) (Entry, error) {
 	if IsRemote(vpath) {
 		return statRemote(ctx, vpath)
@@ -317,15 +324,23 @@ func Stat(ctx context.Context, vpath string) (Entry, error) {
 		}
 		return entryFrom(filepath.Base(realPath), info, true, realPath), nil
 	}
-	fsys, err := FileSystemFor(ctx, realPath)
-	if err != nil {
-		return Entry{}, fmt.Errorf("%s: %w", realPath, err)
-	}
-	info, err := fs.Stat(fsys, filepath.ToSlash(innerPath))
+	var info fs.FileInfo
+	// Enter the final component only when the path ends with a separator:
+	// without it, an archive file is stat'ed as a file, not as its root.
+	enterRoot := strings.HasSuffix(vpath, "/") || strings.HasSuffix(vpath, "\\")
+	err := virtualOp(ctx, vpath, enterRoot, func(fsys fs.FS, inner string) error {
+		var err error
+		info, err = fs.Stat(fsys, inner)
+		return err
+	})
 	if err != nil {
 		return Entry{}, err
 	}
-	return entryFrom(filepath.Base(innerPath), info, false, ""), nil
+	name := nameOf(info.Name())
+	if innerPath == "." {
+		name = filepath.Base(strings.TrimRight(vpath, `/\\`))
+	}
+	return entryFrom(name, info, false, ""), nil
 }
 
 // ModTimeOf returns the modification time of a virtual path.
