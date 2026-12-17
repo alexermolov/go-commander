@@ -528,6 +528,7 @@ func TestCopySymlink(t *testing.T) {
 	}
 
 	dstDir := filepath.Join(root, "dst")
+	os.MkdirAll(dstDir, 0o755)
 	m, _ := newManager(t)
 	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
 	if err != nil {
@@ -563,6 +564,7 @@ func TestCopyBrokenSymlink(t *testing.T) {
 	}
 
 	dstDir := filepath.Join(root, "dst")
+	os.MkdirAll(dstDir, 0o755)
 	m, _ := newManager(t)
 	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
 	if err != nil {
