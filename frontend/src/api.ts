@@ -17,6 +17,7 @@ import type {
   Progress,
   RenamePair,
   RunRequest,
+  SizeInfo,
   SplitInfo,
   TerminalExitEvent,
   TerminalOutput,
@@ -30,6 +31,7 @@ interface Runtime {
   EventsOn: (name: string, cb: (...data: unknown[]) => void) => () => void;
   EventsOff: (name: string) => void;
   ClipboardSetText?: (text: string) => Promise<void> | void;
+  OnFileDrop?: (cb: (x: number, y: number, paths: string[]) => void, useDropTarget?: boolean) => void;
 }
 
 declare global {
@@ -57,7 +59,8 @@ function bindings(): NonNullable<Window['go']>['services'] {
 }
 
 export const api = {
-  list: (path: string) => bindings().FS.List(path) as Promise<ListResult>,
+  list: (path: string, showHidden = false) =>
+    bindings().FS.List(path, showHidden) as Promise<ListResult>,
   split: (path: string) => bindings().FS.Split(path) as Promise<SplitInfo>,
   drives: () => bindings().FS.Drives() as Promise<Drive[]>,
   homeDir: () => bindings().FS.HomeDir() as Promise<string>,
@@ -66,6 +69,7 @@ export const api = {
     bindings().FS.ContextMenu(path, x, y) as Promise<string>,
   exists: (path: string) => bindings().FS.Exists(path) as Promise<boolean>,
   stat: (path: string) => bindings().FS.Stat(path) as Promise<PathInfo>,
+  size: (paths: string[]) => bindings().FS.Size(paths) as Promise<SizeInfo>,
   findStart: (req: FindRequest) =>
     bindings().FS.FindStart(req) as Promise<FindStartResult>,
   findCancel: (searchId: string) =>
@@ -161,6 +165,22 @@ export function onFindDone(cb: (done: FindDone) => void): () => void {
   return rt.EventsOn('find:done', (...args: unknown[]) => {
     cb(args[0] as FindDone);
   });
+}
+
+// onFileDrop registers the native OS file-drop handler. The Wails runtime
+// resolves dropped paths and reports the client-area coordinates in CSS pixels,
+// which the caller uses to hit-test the target panel. Registering is a no-op
+// outside Wails or on runtimes without support.
+export function onFileDrop(cb: (x: number, y: number, paths: string[]) => void): void {
+  const rt = window.runtime;
+  if (!rt?.OnFileDrop) {
+    return;
+  }
+  rt.OnFileDrop((x, y, paths) => {
+    if (Array.isArray(paths) && paths.length > 0) {
+      cb(x, y, paths);
+    }
+  }, false);
 }
 
 // onTermOutput receives chunks of shell output (base64-encoded bytes).

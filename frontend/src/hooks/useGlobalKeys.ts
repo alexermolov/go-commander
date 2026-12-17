@@ -43,6 +43,8 @@ export interface GlobalKeyActions {
   startProperties: () => void;
   copyPath: () => void;
   setFilter: (side: Side, value: string) => void;
+  calcSize: (side: Side, allSelected: boolean) => void;
+  toggleHidden: (side: Side) => void;
 }
 
 export interface GlobalKeyOptions {
@@ -110,9 +112,19 @@ function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
     a.openCommands();
     return;
   }
-  if (ctrl && (e.key === 'l' || e.key === 'L')) {
+  if (ctrl && !e.shiftKey && (e.key === 'l' || e.key === 'L')) {
+    e.preventDefault();
+    a.calcSize(o.side, true);
+    return;
+  }
+  if (ctrl && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
     e.preventDefault();
     a.editPath();
+    return;
+  }
+  if (ctrl && (e.key === 'h' || e.key === 'H')) {
+    e.preventDefault();
+    a.toggleHidden(o.side);
     return;
   }
   if (ctrl && e.shiftKey && (e.key === 'c' || e.key === 'C')) {
@@ -241,8 +253,17 @@ function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
       e.preventDefault();
       a.goUp(o.side);
       return;
-    case 'Insert':
     case ' ': {
+      e.preventDefault();
+      const row = rows[tab?.cursor ?? 0];
+      if (row?.entry?.isDir) {
+        a.calcSize(o.side, false);
+      } else {
+        a.toggleSelectAtCursor(o.side);
+      }
+      return;
+    }
+    case 'Insert': {
       e.preventDefault();
       a.toggleSelectAtCursor(o.side);
       return;

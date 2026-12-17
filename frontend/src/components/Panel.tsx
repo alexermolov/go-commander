@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, FolderOpen, HardDrive, Plus, X } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, FolderOpen, HardDrive, Loader2, Plus, X } from 'lucide-react';
 import type { Drive, PanelState, Side, SortKey } from '../types';
 import { useI18n } from '../i18n';
 import { baseName, formatCount, formatSize } from '../utils';
@@ -22,6 +22,9 @@ interface Props {
   onContextMenuRow: (row: Row, e: React.MouseEvent) => void;
   onSort: (key: SortKey) => void;
   onFilter: (value: string) => void;
+  onToggleHidden: () => void;
+  onRowDragStart: (row: Row, e: React.DragEvent) => void;
+  onDropRow: (row: Row | null, e: React.DragEvent) => void;
   onNewTab: () => void;
   onCloseTab: () => void;
   onSelectTab: (index: number) => void;
@@ -46,6 +49,9 @@ export default function Panel({
   onContextMenuRow,
   onSort,
   onFilter,
+  onToggleHidden,
+  onRowDragStart,
+  onDropRow,
   onNewTab,
   onCloseTab,
   onSelectTab,
@@ -71,7 +77,7 @@ export default function Panel({
     setEditingPath(true);
   }, [tab.path]);
 
-  // Ctrl+L (or the palette command) asks the active panel to edit its path.
+  // Ctrl+Shift+L (or the palette command) asks the active panel to edit its path.
   useEffect(() => {
     if (pathEditTick > lastPathTick.current) {
       lastPathTick.current = pathEditTick;
@@ -205,11 +211,20 @@ export default function Panel({
             <span className="path-real">{tab.path}</span>
           )}
         </div>
+        <button
+          className={`icon-btn hidden-toggle${tab.showHidden ? ' active' : ''}`}
+          onClick={onToggleHidden}
+          title={tab.showHidden ? t('panel.hideHidden') : t('panel.showHidden')}
+          aria-pressed={tab.showHidden}
+        >
+          {tab.showHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+        </button>
       </div>
 
       <div className="panel-body" ref={bodyRef} tabIndex={-1}>
         <FileTable
           rows={rows}
+          dir={tab.path}
           cursor={tab.cursor}
           selected={selectedSet}
           sort={tab.sort}
@@ -220,6 +235,8 @@ export default function Panel({
           onToggleSelect={onToggleSelect}
           onSort={onSort}
           onContextMenu={onContextMenuRow}
+          onRowDragStart={onRowDragStart}
+          onDropRow={onDropRow}
         />
       </div>
 
@@ -252,6 +269,19 @@ export default function Panel({
             {t('panel.selected', {
               count: formatCount(tab.selected.length),
               size: formatSize(selSize),
+            })}
+          </span>
+        ) : null}
+        {tab.computing ? (
+          <span className="size-info">
+            <Loader2 size={11} className="spin" /> {t('panel.computing')}
+          </span>
+        ) : tab.sizeInfo ? (
+          <span className="size-info">
+            {t('panel.sizeInfo', {
+              size: formatSize(tab.sizeInfo.size),
+              folders: tn('panel.folders', tab.sizeInfo.folders),
+              files: tn('panel.files', tab.sizeInfo.files),
             })}
           </span>
         ) : null}

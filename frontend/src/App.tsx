@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, copyText, isWails } from './api';
+import { api, copyText, isWails, onFileDrop } from './api';
 import { useI18n } from './i18n';
 import { applyTheme, detectTheme, persistTheme } from './theme';
 import type { Theme } from './theme';
@@ -12,7 +12,7 @@ import type { Dialog } from './components/DialogHost';
 import HotkeyBar from './components/HotkeyBar';
 import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
 import { CommandPalette } from './components/CommandPalette';
-import type { Row } from './components/FileTable';
+import { COMMANDER_MIME, type Row } from './components/FileTable';
 import type {
   AppConfig,
   Bookmark,
@@ -29,6 +29,7 @@ import {
   archiveFileOf,
   baseName,
   formatCount,
+  formatSize,
   hostDirOf,
   innerPathOf,
   isVirtualPath,
@@ -79,6 +80,10 @@ export default function App() {
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
   const saveTimer = useRef<number | undefined>(undefined);
+  const panelsRef = useRef(panels);
+  const sideRef = useRef<Side>(side);
+  panelsRef.current = panels;
+  sideRef.current = side;
 
   // Apply the theme to <html> and persist it whenever it changes.
   useEffect(() => {
@@ -93,9 +98,13 @@ export default function App() {
       s: Side,
       tabId: string,
       path: string,
-      opts: { push?: boolean; histIndex?: number } = {},
+      opts: { push?: boolean; histIndex?: number; showHidden?: boolean } = {},
     ) => {
       const pushing = opts.push !== false;
+      const sh =
+        opts.showHidden ??
+        panelsRef.current[s].tabs.find((t) => t.id === tabId)?.showHidden ??
+        false;
       setPanels((prev) => ({
         ...prev,
         [s]: updateTabIn(prev[s], tabId, (t) => ({
@@ -105,6 +114,8 @@ export default function App() {
           error: '',
           filter: '',
           selected: [],
+          computing: false,
+          sizeInfo: null,
           cursorMem: { ...t.cursorMem, [t.path]: t.cursor },
           history: pushing ? [...t.history.slice(0, t.histIndex + 1), path] : t.history,
           histIndex: pushing
@@ -113,7 +124,7 @@ export default function App() {
         })),
       }));
       try {
-        const res = await api.list(path);
+        const res = await api.list(path, sh);
         setPanels((prev) => ({
           ...prev,
           [s]: updateTabIn(prev[s], tabId, (t) => {
@@ -143,6 +154,7 @@ export default function App() {
           [s]: updateTabIn(prev[s], tabId, (t) => ({
             ...t,
             loading: false,
+            computing: false,
             error: String(err),
           })),
         }));
@@ -666,6 +678,59 @@ export default function App() {
     [mutate],
   );
 
+  const toggleHidden = useCallback(
+    (s: Side) => {
+      const t = activeTabOf(panels[s]);
+      if (!t) {
+        return;
+      }
+      const next = !t.showHidden;
+      setPanels((prev) => ({
+        ...prev,
+        [s]: updateTabIn(prev[s], t.id, (tab) => ({ ...tab, showHidden: next })),
+      }));
+      void load(s, t.id, t.path, { push: false, showHidden: next });
+    },
+    [load, panels],
+  );
+
+  const computeSize = useCallback(
+    (s: Side, allSelected: boolean) => {
+      const t = activeTabOf(panels[s]);
+      if (!t) {
+        return;
+      }
+      const paths =
+        allSelected && t.selected.length > 0
+          ? t.selected.map((n) => joinPath(t.path, n))
+          : (() => {
+              const row = rowsFor(panels[s])[t.cursor];
+              return row?.entry ? [joinPath(t.path, row.entry.name)] : [];
+            })();
+      if (paths.length === 0) {
+        return;
+      }
+      mutate(s, (tab) => ({ ...tab, computing: true, sizeInfo: null }));
+      api
+        .size(paths)
+        .then((res) => {
+          mutate(s, (tab) =>
+            tab.id === t.id
+              ? { ...tab, computing: false, sizeInfo: res.error ? null : res }
+              : tab,
+          );
+          if (res.error) {
+            addToast(res.error, 'error');
+          }
+        })
+        .catch((e: unknown) => {
+          mutate(s, (tab) => (tab.id === t.id ? { ...tab, computing: false } : tab));
+          addToast(String(e), 'error');
+        });
+    },
+    [mutate, panels, addToast],
+  );
+
   const newTab = useCallback(
     (s: Side) => {
       const t = activeTabOf(panels[s]);
@@ -803,6 +868,8 @@ export default function App() {
       historyGo,
       startArchive,
       openContextMenu: openCursorContextMenu,
+      calcSize: computeSize,
+      toggleHidden,
       moveCursor,
       setCursor,
       activateRow,
@@ -820,6 +887,106 @@ export default function App() {
       setFilter,
     },
   });
+
+  // ---------------------------------------------------- drag and drop
+
+  const handleRowDragStart = useCallback(
+    (s: Side, row: Row, e: React.DragEvent) => {
+      const t = activeTabOf(panels[s]);
+      if (!t || !row.entry) {
+        return;
+      }
+      const names = t.selected.includes(row.entry.name) ? t.selected : [row.entry.name];
+      if (names.length === 0) {
+        return;
+      }
+      const paths = names.map((n) => joinPath(t.path, n));
+      const payload = JSON.stringify({ side: s, paths });
+      e.dataTransfer.setData(COMMANDER_MIME, payload);
+      e.dataTransfer.setData('text/plain', paths.join('\n'));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    },
+    [panels],
+  );
+
+  const handleDropRow = useCallback(
+    (targetSide: Side, row: Row | null, e: React.DragEvent) => {
+      const targetTab = activeTabOf(panels[targetSide]);
+      if (!targetTab) {
+        return;
+      }
+      const data = e.dataTransfer.getData(COMMANDER_MIME);
+      if (!data) {
+        return;
+      }
+      let payload: { side?: Side; paths?: string[] } = {};
+      try {
+        payload = JSON.parse(data) as typeof payload;
+      } catch {
+        return;
+      }
+      const sourcePaths = payload.paths ?? [];
+      if (sourcePaths.length === 0) {
+        return;
+      }
+      const sourceSide = payload.side ?? 'left';
+
+      let destDir: string;
+      if (row?.entry?.isDir) {
+        destDir = joinPath(targetTab.path, row.entry.name);
+      } else {
+        destDir = targetTab.path;
+      }
+      if (isVirtualPath(destDir)) {
+        const host = hostDirOf(destDir);
+        if (host) {
+          destDir = host;
+        }
+      }
+
+      const mergingIntoSelf =
+        sourceSide === targetSide && sourcePaths.length === 1 && sourcePaths[0] === destDir;
+      if (mergingIntoSelf) {
+        return;
+      }
+
+      let op: 'copy' | 'move' = e.ctrlKey ? 'copy' : 'move';
+      if (op === 'move' && sourcePaths.some((p) => isVirtualPath(p))) {
+        op = 'copy';
+      }
+
+      setDialog({ kind: 'copymove', op, sources: sourcePaths, dest: destDir });
+    },
+    [panels],
+  );
+
+  // External OS file drop (e.g. from Explorer).
+  useEffect(() => {
+    if (!isWails()) {
+      return;
+    }
+    const cancel = onFileDrop((x, y, paths) => {
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      const panelEl = el?.closest<HTMLElement>('[data-side]');
+      const targetSide = (panelEl?.dataset.side as Side) ?? sideRef.current;
+      const rowEl = el?.closest<HTMLElement>('[data-entry-path]');
+      const rowPath = rowEl?.dataset.entryPath;
+      const rowIsDir = rowEl?.dataset.entryDir === '1';
+      const t = activeTabOf(panelsRef.current[targetSide]);
+      if (!t) {
+        return;
+      }
+      let destDir = rowPath && rowIsDir ? rowPath : t.path;
+      if (isVirtualPath(destDir)) {
+        const host = hostDirOf(destDir);
+        if (host) {
+          destDir = host;
+        }
+      }
+      setDialog({ kind: 'copymove', op: 'copy', sources: paths, dest: destDir });
+    });
+    return cancel;
+  }, []);
 
   // ------------------------------------------------------------- rendering
 
@@ -850,6 +1017,9 @@ export default function App() {
         onContextMenuRow={(row, e) => openRowContextMenu(s, row, e)}
         onSort={(key) => sortBy(s, key)}
         onFilter={(value) => setFilter(s, value)}
+        onToggleHidden={() => toggleHidden(s)}
+        onRowDragStart={(row, e) => handleRowDragStart(s, row, e)}
+        onDropRow={(row, e) => handleDropRow(s, row, e)}
         onNewTab={() => newTab(s)}
         onCloseTab={() => closeTab(s)}
         onSelectTab={(index) => selectTab(s, index)}
@@ -899,6 +1069,8 @@ export default function App() {
     addBookmark: bmCurrent,
     setLang,
     setTheme,
+    calcSize: () => computeSize(side, true),
+    toggleHidden: () => toggleHidden(side),
   };
 
   const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);

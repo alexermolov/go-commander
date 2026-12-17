@@ -20,6 +20,9 @@ export function makeTab(path: string): TabState {
     entries: [],
     error: '',
     loading: true,
+    showHidden: false,
+    computing: false,
+    sizeInfo: null,
   };
 }
 
@@ -31,10 +34,13 @@ export function makePanel(path: string): PanelState {
 // into the (sorted) rows, seeded into cursorMem so load() restores it once the
 // directory listing arrives.
 export function tabFromSession(st: SessionTab, fallbackPath: string): TabState {
-  const path = st.path || fallbackPath;
+	  const path = st.path || fallbackPath;
   const tab = makeTab(path);
   if (st.sort) {
     tab.sort = st.sort;
+  }
+  if (st.showHidden) {
+    tab.showHidden = true;
   }
   if (typeof st.cursor === 'number' && st.cursor > 0) {
     tab.cursor = st.cursor;
@@ -52,10 +58,11 @@ export function buildPanel(sessTabs: SessionTab[], fallbackPath: string): PanelS
 }
 
 export function buildSession(panels: Record<Side, PanelState>): Session {
-  const tabToSession = (t: TabState): SessionTab => ({
+	  const tabToSession = (t: TabState): SessionTab => ({
     path: t.path,
     sort: t.sort,
     cursor: t.cursor,
+    showHidden: t.showHidden,
   });
   return {
     left: panels.left.tabs.map(tabToSession),

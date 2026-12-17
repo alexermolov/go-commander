@@ -151,7 +151,7 @@ func (s *FS) runFind(ctx context.Context, searchID string, req FindRequest, real
 		}
 		if matched {
 			if fi, ierr := d.Info(); ierr == nil {
-				batch = append(batch, FoundEntry{Path: p, Entry: vfs.EntryFrom(d.Name(), fi)})
+				batch = append(batch, FoundEntry{Path: p, Entry: vfs.EntryFrom(p, fi)})
 				total++
 				if len(batch) >= findBatchSize || time.Since(lastFlush) >= findFlushInterval {
 					flush()

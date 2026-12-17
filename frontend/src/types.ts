@@ -8,6 +8,8 @@ export interface Entry {
   isDir: boolean;
   isArchive: boolean;
   isSymlink: boolean;
+  real: boolean; // lives on the real file system (not inside an archive)
+  attrs: string; // Windows attributes: R, H, S, A
   ext: string;
 }
 
@@ -169,6 +171,7 @@ export interface SessionTab {
   path: string;
   sort?: Sort;
   cursor?: number;
+  showHidden?: boolean;
 }
 
 export interface Session {
@@ -192,6 +195,14 @@ export interface Sort {
   dir: 1 | -1;
 }
 
+export interface SizeInfo {
+  size: number;
+  files: number;
+  folders: number;
+  paths: number;
+  error?: string;
+}
+
 export interface TabState {
   id: string;
   path: string;
@@ -205,6 +216,9 @@ export interface TabState {
   entries: Entry[];
   error: string;
   loading: boolean;
+  showHidden: boolean;
+  computing: boolean;
+  sizeInfo: SizeInfo | null;
 }
 
 export interface PanelState {

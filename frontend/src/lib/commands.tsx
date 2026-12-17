@@ -78,6 +78,8 @@ export interface CommandActions {
   addBookmark: () => void;
   setLang: (lang: Language) => void;
   setTheme: (theme: Theme) => void;
+  calcSize: () => void;
+  toggleHidden: () => void;
 }
 
 export interface CommandsState {
@@ -105,7 +107,7 @@ export function buildCommands(
       id: 'go-to-path',
       group: t('palette.group.navigation'),
       label: t('cmd.editPath'),
-      shortcut: 'Ctrl+L',
+      shortcut: 'Ctrl+Shift+L',
       icon: <Pencil size={14} />,
       action: a.editPath,
     },
@@ -295,6 +297,22 @@ export function buildCommands(
       label: t('cmd.copyName'),
       icon: <ClipboardCopy size={14} />,
       action: a.copyName,
+    },
+    {
+      id: 'calc-size',
+      group: t('palette.group.files'),
+      label: t('cmd.calcSize'),
+      shortcut: 'Ctrl+L',
+      icon: <Info size={14} />,
+      action: a.calcSize,
+    },
+    {
+      id: 'toggle-hidden',
+      group: t('palette.group.view'),
+      label: t('cmd.toggleHidden'),
+      shortcut: 'Ctrl+H',
+      icon: <Eye size={14} />,
+      action: a.toggleHidden,
     },
     {
       id: 'properties',

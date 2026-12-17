@@ -34,6 +34,8 @@ type Entry struct {
 	IsDir     bool   `json:"isDir"`
 	IsArchive bool   `json:"isArchive"` // enterable as a folder (real fs archives only)
 	IsSymlink bool   `json:"isSymlink"`
+	Real      bool   `json:"real"`  // lives on the real file system (not inside an archive)
+	Attrs     string `json:"attrs"` // Windows attributes: R, H, S, A (empty elsewhere/in archives)
 	Ext       string `json:"ext"`
 }
 
@@ -128,10 +130,12 @@ func resolveReal(vpath string) (string, string, bool) {
 
 // ListDir lists a real directory or a directory inside an archive.
 // Entries are sorted: directories first, then case-insensitive by name.
-func ListDir(ctx context.Context, vpath string) ([]Entry, error) {
+// When showHidden is true (the default is false), entries carrying the hidden
+// or system attribute are included on the real file system.
+func ListDir(ctx context.Context, vpath string, showHidden ...bool) ([]Entry, error) {
 	realPath, innerPath, real := resolveReal(vpath)
 	if real {
-		return listReal(realPath)
+		return listReal(realPath, len(showHidden) > 0 && showHidden[0])
 	}
 	fsys, err := FileSystemFor(ctx, realPath)
 	if err != nil {
@@ -147,13 +151,13 @@ func ListDir(ctx context.Context, vpath string) ([]Entry, error) {
 		if err != nil {
 			continue
 		}
-		entries = append(entries, entryFrom(nameOf(de.Name()), info, false))
+		entries = append(entries, entryFrom(nameOf(de.Name()), info, false, ""))
 	}
 	sortEntries(entries)
 	return entries, nil
 }
 
-func listReal(dir string) ([]Entry, error) {
+func listReal(dir string, showHidden bool) ([]Entry, error) {
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -164,7 +168,11 @@ func listReal(dir string) ([]Entry, error) {
 		if err != nil {
 			continue
 		}
-		entries = append(entries, entryFrom(de.Name(), info, true))
+		full := filepath.Join(dir, de.Name())
+		if !showHidden && IsHidden(full) {
+			continue
+		}
+		entries = append(entries, entryFrom(de.Name(), info, true, full))
 	}
 	sortEntries(entries)
 	return entries, nil
@@ -175,15 +183,15 @@ func nameOf(name string) string {
 	return strings.TrimSuffix(name, "/")
 }
 
-// EntryFrom builds an Entry for a real on-disk file. It is used by search
-// results, which enumerate the real file system directly.
-func EntryFrom(name string, info fs.FileInfo) Entry {
-	return entryFrom(name, info, true)
+// EntryFrom builds an Entry for a real on-disk file at fullPath. It is used by
+// search results, which enumerate the real file system directly.
+func EntryFrom(fullPath string, info fs.FileInfo) Entry {
+	return entryFrom(filepath.Base(fullPath), info, true, fullPath)
 }
 
-func entryFrom(name string, info fs.FileInfo, real bool) Entry {
+func entryFrom(name string, info fs.FileInfo, real bool, fullPath string) Entry {
 	mode := info.Mode()
-	return Entry{
+	e := Entry{
 		Name:      name,
 		Size:      info.Size(),
 		Mode:      mode.String(),
@@ -191,8 +199,13 @@ func entryFrom(name string, info fs.FileInfo, real bool) Entry {
 		IsDir:     info.IsDir(),
 		IsArchive: real && !info.IsDir() && IsEnterableName(name),
 		IsSymlink: real && mode&os.ModeSymlink != 0,
+		Real:      real,
 		Ext:       strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")),
 	}
+	if real && fullPath != "" {
+		e.Attrs = Attributes(fullPath)
+	}
+	return e
 }
 
 func sortEntries(entries []Entry) {
@@ -252,7 +265,7 @@ func Stat(ctx context.Context, vpath string) (Entry, error) {
 		if err != nil {
 			return Entry{}, err
 		}
-		return entryFrom(filepath.Base(realPath), info, true), nil
+		return entryFrom(filepath.Base(realPath), info, true, realPath), nil
 	}
 	fsys, err := FileSystemFor(ctx, realPath)
 	if err != nil {
@@ -262,7 +275,7 @@ func Stat(ctx context.Context, vpath string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	return entryFrom(filepath.Base(innerPath), info, false), nil
+	return entryFrom(filepath.Base(innerPath), info, false, ""), nil
 }
 
 // ModTimeOf returns the modification time of a virtual path.

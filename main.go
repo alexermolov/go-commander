@@ -26,8 +26,11 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 24, G: 24, B: 28, A: 1},
-		OnStartup:        app.Startup,
-		Bind:             app.Bindings(),
+		DragAndDrop: &options.DragAndDrop{
+			EnableFileDrop: true,
+		},
+		OnStartup: app.Startup,
+		Bind:      app.Bindings(),
 	})
 	if err != nil {
 		println("Error:", err.Error())

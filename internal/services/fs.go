@@ -30,15 +30,46 @@ type ListResult struct {
 	Error   string      `json:"error,omitempty"`
 }
 
-// List lists a directory (real or inside an archive).
-func (s *FS) List(vpath string) ListResult {
-	entries, err := vfs.ListDir(s.context(), vpath)
+// List lists a directory (real or inside an archive). Hidden and system
+// entries are included only when showHidden is true.
+func (s *FS) List(vpath string, showHidden bool) ListResult {
+	entries, err := vfs.ListDir(s.context(), vpath, showHidden)
 	res := ListResult{Path: vpath, Entries: entries}
 	if err != nil {
 		res.Error = err.Error()
 		res.Entries = []vfs.Entry{}
 	}
 	return res
+}
+
+// SizeResult is the total size and object counts of one or more paths.
+type SizeResult struct {
+	Size    int64  `json:"size"`
+	Files   int64  `json:"files"`
+	Folders int64  `json:"folders"`
+	Paths   int64  `json:"paths"`
+	Error   string `json:"error,omitempty"`
+}
+
+// Size computes the recursive size of each path and sums the result. It powers
+// the Space/Ctrl+L "calculate occupied space" action and mirrors what the
+// properties dialog reports.
+func (s *FS) Size(paths []string) SizeResult {
+	var out SizeResult
+	for _, p := range paths {
+		info := s.Stat(p)
+		if info.Error != "" {
+			if out.Error == "" {
+				out.Error = info.Error
+			}
+			continue
+		}
+		out.Size += info.Size
+		out.Files += info.Files
+		out.Folders += info.Folders
+		out.Paths++
+	}
+	return out
 }
 
 // SplitInfo describes a virtual path breakdown for the UI.

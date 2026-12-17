@@ -14,15 +14,20 @@ import {
 } from 'lucide-react';
 import type { Entry, Sort, SortKey } from '../types';
 import { useI18n } from '../i18n';
-import { formatDate, formatSize } from '../utils';
+import { formatDate, formatSize, joinPath } from '../utils';
 
 export interface Row {
   entry: Entry | null;
   parent: boolean;
 }
 
+// Internal drag payload type. Distinct from the browser "Files" type so the
+// Wails OS-drop handler ignores internal drags and vice versa.
+export const COMMANDER_MIME = 'application/x-commander-paths';
+
 interface Props {
   rows: Row[];
+  dir: string;
   cursor: number;
   selected: Set<string>;
   sort: Sort;
@@ -33,6 +38,8 @@ interface Props {
   onToggleSelect: (name: string) => void;
   onSort: (key: SortKey) => void;
   onContextMenu?: (row: Row, e: React.MouseEvent) => void;
+  onRowDragStart?: (row: Row, e: React.DragEvent) => void;
+  onDropRow?: (row: Row | null, e: React.DragEvent) => void;
 }
 
 const CODE_EXTS = new Set([
@@ -136,6 +143,7 @@ function loadWidths(): { widths: Record<ColKey, number>; stored: boolean } {
 
 export default function FileTable({
   rows,
+  dir,
   cursor,
   selected,
   sort,
@@ -146,11 +154,15 @@ export default function FileTable({
   onToggleSelect,
   onSort,
   onContextMenu,
+  onRowDragStart,
+  onDropRow,
 }: Props) {
   const { t } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const storedRef = useRef(false);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [bodyDrop, setBodyDrop] = useState(false);
   const [widths, setWidths] = useState<Record<ColKey, number>>(() => {
     const { widths: initial, stored } = loadWidths();
     storedRef.current = stored;
@@ -214,6 +226,16 @@ export default function FileTable({
     el?.scrollIntoView({ block: 'nearest' });
   }, [cursor, rows.length]);
 
+  const isCommanderDrag = (e: React.DragEvent) =>
+    e.dataTransfer.types.includes(COMMANDER_MIME);
+
+  const dropEffect = (e: React.DragEvent): 'copy' | 'move' => (e.ctrlKey ? 'copy' : 'move');
+
+  const resetDrop = () => {
+    setDropIndex(null);
+    setBodyDrop(false);
+  };
+
   return (
     <div className="file-table" ref={tableRef}>
       <div className="file-head">
@@ -246,7 +268,32 @@ export default function FileTable({
           );
         })}
       </div>
-      <div className="file-body" ref={bodyRef}>
+      <div
+        className={`file-body${bodyDrop ? ' drop-target' : ''}`}
+        ref={bodyRef}
+        onDragOver={(e) => {
+          if (!isCommanderDrag(e)) {
+            return;
+          }
+          e.preventDefault();
+          e.dataTransfer.dropEffect = dropEffect(e);
+          setBodyDrop(true);
+          setDropIndex(null);
+        }}
+        onDragLeave={(e) => {
+          if (e.target === e.currentTarget) {
+            setBodyDrop(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (!isCommanderDrag(e)) {
+            return;
+          }
+          e.preventDefault();
+          resetDrop();
+          onDropRow?.(null, e);
+        }}
+      >
         {error ? <div className="file-error">{error}</div> : null}
         {!error && rows.length === 0 && !loading ? <div className="file-empty">{t('file.empty')}</div> : null}
         {rows.map((row, index) => {
@@ -256,11 +303,42 @@ export default function FileTable({
           const classes = ['file-row'];
           if (isCursor) classes.push('cursor');
           if (isSelected) classes.push('selected');
+          if (dropIndex === index) classes.push('drop-target');
           return (
             <div
               key={row.parent ? '..' : entry!.name}
               data-row-index={index}
+              data-entry-path={row.parent ? undefined : joinPath(dir, entry!.name)}
+              data-entry-dir={row.parent ? undefined : entry!.isDir ? '1' : '0'}
               className={classes.join(' ')}
+              draggable={!row.parent && Boolean(entry)}
+              onDragStart={(e) => {
+                if (entry) {
+                  onRowDragStart?.(row, e);
+                }
+              }}
+              onDragOver={(e) => {
+                if (!isCommanderDrag(e)) {
+                  return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = dropEffect(e);
+                setDropIndex(index);
+                setBodyDrop(false);
+              }}
+              onDragLeave={() => {
+                setDropIndex((prev) => (prev === index ? null : prev));
+              }}
+              onDrop={(e) => {
+                if (!isCommanderDrag(e)) {
+                  return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                resetDrop();
+                onDropRow?.(row, e);
+              }}
               onMouseDown={(e) => {
                 onCursor(index);
                 if (e.ctrlKey && entry) {
@@ -291,7 +369,7 @@ export default function FileTable({
                 {row.parent ? '' : formatDate(entry!.modTime)}
               </span>
               <span className="col col-attr" style={{ width: widths.attrs }}>
-                {row.parent ? '' : entry!.mode.slice(0, 10)}
+                {row.parent ? '' : entry!.real ? entry!.attrs : entry!.mode.slice(0, 10)}
               </span>
             </div>
           );
