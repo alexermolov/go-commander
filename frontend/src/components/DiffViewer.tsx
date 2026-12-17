@@ -61,6 +61,12 @@ export default function DiffViewer({ state, onClose }: Props) {
     };
   }, [state, t]);
 
+  const viewerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    viewerRef.current?.focus();
+  }, []);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -69,7 +75,7 @@ export default function DiffViewer({ state, onClose }: Props) {
   };
 
   return (
-    <div className="viewer" onKeyDown={handleKeyDown} tabIndex={-1}>
+    <div ref={viewerRef} className="viewer" onKeyDown={handleKeyDown} tabIndex={-1}>
       <header className="viewer-header">
         <div className="viewer-title">
           <span className="viewer-name">

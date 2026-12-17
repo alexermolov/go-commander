@@ -1266,9 +1266,44 @@ export function PropertiesDialog({ path, onClose, onToast }: PropertiesProps) {
         : t('props.typeFile')
     : '';
 
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = modalRef.current?.querySelector<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    el?.focus();
+  }, []);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    const focusable = modalRef.current?.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    if (!focusable || focusable.length === 0) return;
+    const list = Array.from(focusable);
+    const idx = list.indexOf(e.target as HTMLElement);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = idx >= 0 ? (idx + 1) % list.length : 0;
+      list[next]?.focus();
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = idx >= 0 ? (idx - 1 + list.length) % list.length : list.length - 1;
+      list[next]?.focus();
+      return;
+    }
+  };
+
   return (
     <div className="modal-backdrop">
-      <div className="modal modal-wide">
+      <div ref={modalRef} className="modal modal-wide" onKeyDown={handleKeyDown}>
         <header className="modal-header">
           <span>{t('dialog.properties.title')}</span>
           <button className="icon-btn" onClick={onClose} title={t('common.close')}>

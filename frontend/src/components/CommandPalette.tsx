@@ -37,16 +37,38 @@ function matchesCommand(cmd: Command, tokens: string[]): boolean {
   return tokens.every((tok) => haystack.includes(tok));
 }
 
+const RUNS_STORAGE_KEY = 'command-palette-runs';
+
+function loadRuns(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(RUNS_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return {};
+}
+
+function saveRuns(runs: Record<string, number>) {
+  try {
+    localStorage.setItem(RUNS_STORAGE_KEY, JSON.stringify(runs));
+  } catch {}
+}
+
 export function CommandPalette({ commands, onClose }: CommandPaletteProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const runsRef = useRef<Record<string, number>>(loadRuns());
 
   const filtered = useMemo(() => {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return commands.filter((c) => matchesCommand(c, tokens));
+    const matched = commands.filter((c) => matchesCommand(c, tokens));
+    if (tokens.length === 0) {
+      const runs = runsRef.current;
+      return [...matched].sort((a, b) => (runs[b.id] ?? 0) - (runs[a.id] ?? 0));
+    }
+    return matched;
   }, [commands, query]);
 
   // Focus the search box on mount and reset the highlight whenever the query
@@ -66,6 +88,8 @@ export function CommandPalette({ commands, onClose }: CommandPaletteProps) {
   }, [active, filtered.length]);
 
   const run = (cmd: Command) => {
+    runsRef.current[cmd.id] = (runsRef.current[cmd.id] ?? 0) + 1;
+    saveRuns(runsRef.current);
     onClose();
     cmd.action();
   };

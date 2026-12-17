@@ -905,7 +905,7 @@ export default function App() {
 
   useGlobalKeys({
     overlayOpen: Boolean(
-      viewer || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
+      viewer || diff || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
     ),
     terminalOpen,
     side,
