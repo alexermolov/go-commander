@@ -21,6 +21,35 @@ type FS struct {
 
 	mu       sync.Mutex
 	searches map[string]context.CancelFunc
+	watcher  *dirWatcher
+}
+
+// startup stores the Wails context and starts the directory watcher, which
+// reports external changes through the "fs:changed" event.
+func (s *FS) startup(ctx context.Context) {
+	s.service.startup(ctx)
+	s.watcher = newDirWatcher(func(dir string) {
+		s.emit("fs:changed", FsChangedEvent{Dir: dir})
+	})
+}
+
+// close stops the directory watcher, if any.
+func (s *FS) close() {
+	if s.watcher != nil {
+		s.watcher.close()
+	}
+}
+
+// Watch updates the set of directories watched for external changes. Changes
+// are reported to the frontend through the debounced "fs:changed" event so
+// panels can refresh themselves without a manual F2. An empty list clears all
+// watches.
+func (s *FS) Watch(paths []string) string {
+	if s.watcher == nil {
+		return ""
+	}
+	s.watcher.set(paths)
+	return ""
 }
 
 // ListResult is returned by List.

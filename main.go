@@ -29,8 +29,9 @@ func main() {
 		DragAndDrop: &options.DragAndDrop{
 			EnableFileDrop: true,
 		},
-		OnStartup: app.Startup,
-		Bind:      app.Bindings(),
+		OnStartup:  app.Startup,
+		OnShutdown: app.Shutdown,
+		Bind:       app.Bindings(),
 	})
 	if err != nil {
 		println("Error:", err.Error())
