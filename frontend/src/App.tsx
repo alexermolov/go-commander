@@ -6,6 +6,7 @@ import type { Theme } from './theme';
 import Panel from './components/Panel';
 import TerminalPanel from './components/TerminalPanel';
 import Viewer from './components/Viewer';
+import DiffViewer from './components/DiffViewer';
 import Finder from './components/Finder';
 import DialogHost from './components/DialogHost';
 import type { Dialog } from './components/DialogHost';
@@ -24,6 +25,7 @@ import type {
   SortKey,
   TabState,
   ViewerState,
+  DiffState,
 } from './types';
 import {
   archiveFileOf,
@@ -62,6 +64,8 @@ export default function App() {
   const [side, setSide] = useState<Side>('left');
   const [drives, setDrives] = useState<Drive[]>([]);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
+  const [diff, setDiff] = useState<DiffState | null>(null);
+  const [compareFile, setCompareFile] = useState<{ path: string; name: string } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -456,6 +460,36 @@ export default function App() {
     },
     [addToast, cursorEntry, t],
   );
+
+  const startSelectForCompare = useCallback(() => {
+    const cur = cursorEntry();
+    if (!cur || cur.isDir) {
+      addToast(t('toast.thisIsFolder'), 'error');
+      return;
+    }
+    setCompareFile({ path: cur.path, name: cur.name });
+    addToast(`${t('toast.selectedForCompare')}: ${cur.name}`, 'info');
+  }, [addToast, cursorEntry, t]);
+
+  const startCompareForSelected = useCallback(() => {
+    if (!compareFile) {
+      addToast(t('toast.noCompareFile'), 'error');
+      return;
+    }
+    const cur = cursorEntry();
+    if (!cur || cur.isDir) {
+      addToast(t('toast.thisIsFolder'), 'error');
+      return;
+    }
+    if (compareFile.path === cur.path) {
+      addToast(t('toast.sameFile'), 'error');
+      return;
+    }
+    setDiff({
+      left: compareFile,
+      right: { path: cur.path, name: cur.name },
+    });
+  }, [addToast, compareFile, cursorEntry, t]);
 
   // invokeContextMenu opens the native system context menu at client
   // coordinates (physical pixels) for the given path.
@@ -1097,6 +1131,8 @@ export default function App() {
     setTheme,
     calcSize: () => computeSize(side, true),
     toggleHidden: () => toggleHidden(side),
+    selectForCompare: startSelectForCompare,
+    compareForSelected: startCompareForSelected,
   };
 
   const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);
@@ -1130,6 +1166,10 @@ export default function App() {
           }}
           onToast={addToast}
         />
+      ) : null}
+
+      {diff ? (
+        <DiffViewer state={diff} onClose={() => setDiff(null)} />
       ) : null}
 
       <DialogHost

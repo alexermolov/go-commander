@@ -260,6 +260,16 @@ export interface ViewerState {
   virtual: boolean;
 }
 
+export interface CompareFile {
+  path: string;
+  name: string;
+}
+
+export interface DiffState {
+  left: CompareFile;
+  right: CompareFile;
+}
+
 export interface Toast {
   id: number;
   text: string;

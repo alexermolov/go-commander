@@ -14,6 +14,7 @@ import {
   Copy,
   Eye,
   FileArchive,
+  FileDiff,
   FilePlus,
   FolderPlus,
   HardDrive,
@@ -83,6 +84,8 @@ export interface CommandActions {
   setTheme: (theme: Theme) => void;
   calcSize: () => void;
   toggleHidden: () => void;
+  selectForCompare: () => void;
+  compareForSelected: () => void;
 }
 
 export interface CommandsState {
@@ -222,6 +225,20 @@ export function buildCommands(
       shortcut: 'F4',
       icon: <Pencil size={14} />,
       action: a.edit,
+    },
+    {
+      id: 'select-for-compare',
+      group: t('palette.group.view'),
+      label: t('cmd.selectForCompare'),
+      icon: <FileDiff size={14} />,
+      action: a.selectForCompare,
+    },
+    {
+      id: 'compare-for-selected',
+      group: t('palette.group.view'),
+      label: t('cmd.compareForSelected'),
+      icon: <FileDiff size={14} />,
+      action: a.compareForSelected,
     },
     {
       id: 'copy',

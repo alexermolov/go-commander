@@ -19,6 +19,7 @@
   --danger: #e05555;
   --warning: #e0a33e;
   --ok: #4caf72;
+  --ok-rgb: 76, 175, 114;
   /* Derived tones used by a handful of rules. Overridden per theme so a
      palette change reaches accents, glows and icon colours too. */
   --accent-rgb: 76, 141, 255;
@@ -70,6 +71,7 @@
   --danger: #ff6a6a;
   --warning: #ffff5f;
   --ok: #55ff55;
+  --ok-rgb: 85, 255, 85;
   --accent-rgb: 85, 255, 255;
   --warning-rgb: 255, 255, 95;
   --danger-rgb: 255, 106, 106;
@@ -115,6 +117,7 @@
   --danger: #ff6b6b;
   --warning: #ffcf5c;
   --ok: #5fd39a;
+  --ok-rgb: 95, 211, 154;
   --accent-rgb: 255, 180, 84;
   --warning-rgb: 255, 207, 92;
   --danger-rgb: 255, 107, 107;
@@ -2126,4 +2129,59 @@ kbd {
 
 .rename-empty {
   color: var(--text-faint);
+}
+
+/* ============================ diff viewer ============================ */
+.diff-body {
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px 0;
+}
+
+.diff-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.diff-line:hover {
+  background: var(--panel-3);
+}
+
+.diff-marker {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  user-select: none;
+  color: var(--text-faint);
+}
+
+.diff-removed {
+  background: rgba(var(--danger-rgb), 0.08);
+  color: var(--danger-text);
+}
+
+.diff-removed .diff-marker {
+  color: var(--danger);
+}
+
+.diff-added {
+  background: rgba(var(--ok-rgb), 0.08);
+  color: var(--ok);
+}
+
+.diff-added .diff-marker {
+  color: var(--ok);
+}
+
+.diff-unchanged {
+  color: var(--text);
 }

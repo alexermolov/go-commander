@@ -87,6 +87,8 @@ const ruStrings = {
   'cmd.copyName': 'Копировать имя',
   'cmd.calcSize': 'Подсчитать размер',
   'cmd.toggleHidden': 'Показать/скрыть скрытые файлы',
+  'cmd.selectForCompare': 'Выбрать для сравнения',
+  'cmd.compareForSelected': 'Сравнить с выбранным',
 
   'theme.slate': 'Тема: Сланец (по умолчанию)',
   'theme.totalcmd': 'Тема: Total Commander',
@@ -297,6 +299,10 @@ const ruStrings = {
   'viewer.previewHint': 'Предпросмотр Markdown · M — исходник',
   'toast.openFailed': 'Не удалось открыть',
   'toast.imageTooLarge': 'Изображение слишком большое для просмотра здесь',
+  'toast.selectedForCompare': 'Выбран для сравнения',
+  'toast.noCompareFile': 'Сначала выберите файл для сравнения',
+  'toast.sameFile': 'Нельзя сравнить файл с самим собой',
+  'toast.diffBinary': 'Сравнение доступно только для текстовых файлов',
 } as const;
 
 type MessageKey = keyof typeof ruStrings;
@@ -361,6 +367,8 @@ const enStrings: Record<MessageKey, string> = {
   'cmd.copyName': 'Copy name',
   'cmd.calcSize': 'Calculate size',
   'cmd.toggleHidden': 'Toggle hidden files',
+  'cmd.selectForCompare': 'Select for compare',
+  'cmd.compareForSelected': 'Compare for selected',
 
   'theme.slate': 'Theme: Slate (default)',
   'theme.totalcmd': 'Theme: Total Commander',
@@ -571,6 +579,10 @@ const enStrings: Record<MessageKey, string> = {
   'viewer.previewHint': 'Markdown preview · M — source',
   'toast.openFailed': 'Could not open',
   'toast.imageTooLarge': 'Image is too large to preview here',
+  'toast.selectedForCompare': 'Selected for compare',
+  'toast.noCompareFile': 'Select a file for compare first',
+  'toast.sameFile': 'Cannot compare a file with itself',
+  'toast.diffBinary': 'Comparison is only available for text files',
 };
 
 // ------------------------------------------------------------------- plurals
