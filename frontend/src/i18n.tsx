@@ -183,7 +183,7 @@ const ruStrings = {
   'hotkey.contextMenu': 'Меню',
   'hotkey.extract': 'Извлечь',
   'hotkey.terminal': 'Терминал',
-  'hotkey.note': 'Enter — открыть · Backspace — вверх · Insert — выделить',
+  'hotkey.note': 'Enter — открыть · Backspace — вверх · Space / Insert — выделить',
 
   'terminal.title': 'Терминал',
   'terminal.close': 'Закрыть терминал (Ctrl+`)',
@@ -488,7 +488,7 @@ const enStrings: Record<MessageKey, string> = {
   'hotkey.contextMenu': 'Menu',
   'hotkey.extract': 'Extract',
   'hotkey.terminal': 'Terminal',
-  'hotkey.note': 'Enter — open · Backspace — up · Insert — select',
+  'hotkey.note': 'Enter — open · Backspace — up · Space / Insert — select',
 
   'terminal.title': 'Terminal',
   'terminal.close': 'Close terminal (Ctrl+`)',

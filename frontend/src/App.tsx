@@ -835,7 +835,7 @@ export default function App() {
   );
 
   const toggleSelectAtCursor = useCallback(
-    (s: Side) => {
+    (s: Side, advance = true) => {
       const rows = rowsFor(panels[s]);
       const t = activeTabOf(panels[s]);
       if (!t) {
@@ -844,7 +844,9 @@ export default function App() {
       const row = rows[t.cursor];
       if (row?.entry) {
         toggleSelect(s, row.entry.name);
-        moveCursor(s, 1);
+        if (advance) {
+          moveCursor(s, 1);
+        }
       }
     },
     [moveCursor, panels, toggleSelect],

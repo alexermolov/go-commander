@@ -33,7 +33,7 @@ export interface GlobalKeyActions {
   setCursor: (side: Side, index: number) => void;
   activateRow: (side: Side, row: Row) => void;
   goUp: (side: Side) => void;
-  toggleSelectAtCursor: (side: Side) => void;
+  toggleSelectAtCursor: (side: Side, advance?: boolean) => void;
   openViewer: (edit: boolean) => void;
   startNewFile: () => void;
   startCopyMove: (op: 'copy' | 'move', cursorOnly: boolean) => void;
@@ -285,12 +285,7 @@ export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
       return;
     case ' ': {
       e.preventDefault();
-      const row = rows[tab?.cursor ?? 0];
-      if (row?.entry?.isDir) {
-        a.calcSize(o.side, false);
-      } else {
-        a.toggleSelectAtCursor(o.side);
-      }
+      a.toggleSelectAtCursor(o.side, false);
       return;
     }
     case 'Insert': {
