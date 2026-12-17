@@ -1,6 +1,7 @@
 package services
 
 import (
+	"go-commander/internal/vfs"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -120,6 +121,11 @@ func (dw *dirWatcher) set(paths []string) {
 	want := make(map[string]string, len(paths))
 	for _, p := range paths {
 		if p == "" {
+			continue
+		}
+		// Network locations have no OS-level change notification; panels
+		// refresh them manually (F2).
+		if vfs.IsRemote(p) {
 			continue
 		}
 		clean := filepath.Clean(p)

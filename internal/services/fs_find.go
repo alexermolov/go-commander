@@ -82,6 +82,9 @@ func (s *FS) FindStart(req FindRequest) FindStartResult {
 
 	validated := make([]string, 0, len(roots))
 	for _, r := range roots {
+		if vfs.IsRemote(r) {
+			return FindStartResult{Error: fmt.Sprintf("search on network locations is not supported: %s", r)}
+		}
 		realPath, inner, _ := vfs.Resolve(r)
 		if inner != "" {
 			return FindStartResult{Error: fmt.Sprintf("search inside archives is not supported as a root: %s", r)}

@@ -39,6 +39,10 @@ func (s *FS) Hash(paths []string, algorithm string) []HashResult {
 	}
 	results := make([]HashResult, len(paths))
 	for i, p := range paths {
+		if vfs.IsRemote(p) {
+			results[i] = HashResult{Path: p, Error: "hashing files on network locations is not supported; copy the file to a local folder first"}
+			continue
+		}
 		h, err := hashFile(p, hf())
 		results[i] = HashResult{Path: p, Hash: h, Error: errStr(err)}
 	}
@@ -59,6 +63,10 @@ func (s *FS) FindDuplicates(paths []string, algorithm string) []DuplicateGroup {
 	groups := make(map[key][]string)
 
 	for _, p := range paths {
+		if vfs.IsRemote(p) {
+			// remote locations are skipped for now
+			continue
+		}
 		realPath, _, real := vfs.Resolve(p)
 		if !real {
 			// virtual paths inside archives are skipped for now

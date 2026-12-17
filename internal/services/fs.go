@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"go-commander/internal/fsops"
+	"go-commander/internal/remote"
 	"go-commander/internal/vfs"
 )
 
@@ -124,9 +125,18 @@ func (s *FS) Split(vpath string) SplitInfo {
 	return SplitInfo{Real: realPath, Inner: inner, Virtual: vfs.IsVirtual(vpath)}
 }
 
-// Drives lists available volumes.
+// Drives lists available volumes. Saved network locations are appended as
+// pseudo-drives so panels can navigate to them like any other root.
 func (s *FS) Drives() []fsops.Drive {
-	return fsops.Drives()
+	drives := fsops.Drives()
+	for _, loc := range remote.Default().Locations() {
+		drives = append(drives, fsops.Drive{
+			Path:  loc.InitialPath(),
+			Label: loc.Label(),
+			Kind:  "remote",
+		})
+	}
+	return drives
 }
 
 // HomeDir returns the current user's home directory.
@@ -152,12 +162,13 @@ func (s *FS) OpenWith(vpath string) string {
 }
 
 // materialize returns a real filesystem path for vpath, extracting files from
-// archives into a temporary directory when needed. The extracted copy is kept
-// for the lifetime of the session and removed on shutdown, so an application
-// launched on it can read it for as long as Commander is running (a fixed TTL
-// could delete it out from under a long-running external app).
+// archives or downloading them from network locations into a temporary
+// directory when needed. The extracted copy is kept for the lifetime of the
+// session and removed on shutdown, so an application launched on it can read
+// it for as long as Commander is running (a fixed TTL could delete it out from
+// under a long-running external app).
 func (s *FS) materialize(vpath string) (string, error) {
-	if !vfs.IsVirtual(vpath) {
+	if !vfs.IsVirtual(vpath) && !vfs.IsRemote(vpath) {
 		return vpath, nil
 	}
 	rc, info, err := vfs.OpenFile(s.context(), vpath)
@@ -227,10 +238,13 @@ type PathInfo struct {
 // and entry counts of directories. Paths inside archives report sizes from the
 // archive index and have no Windows attributes.
 func (s *FS) Stat(vpath string) PathInfo {
+	if vfs.IsRemote(vpath) {
+		return s.statRemote(vpath)
+	}
 	info := PathInfo{
 		Path:    vpath,
 		Virtual: vfs.IsVirtual(vpath),
-		Name:    filepath.Base(strings.TrimRight(vpath, `/\`)),
+		Name:    filepath.Base(strings.TrimRight(vpath, `/\\`)),
 	}
 	realPath, inner, isReal := vfs.Resolve(vpath)
 	if isReal {
@@ -243,6 +257,56 @@ func (s *FS) Stat(vpath string) PathInfo {
 	}
 	info.IsArchive = !info.IsDir && vfs.IsEnterableName(info.Name)
 	return info
+}
+
+// statRemote builds PathInfo for a network location path through the vfs
+// layer. Directory sizes and counts are computed by recursive listing (there
+// is no cheap recursive stat over the wire).
+func (s *FS) statRemote(vpath string) PathInfo {
+	info := PathInfo{
+		Path: vpath,
+		Name: vfs.Base(vpath),
+	}
+	st, err := vfs.StatInfo(s.context(), vpath)
+	if err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	info.IsDir = st.IsDir()
+	info.ModTime = st.ModTime().UnixMilli()
+	info.Mode = st.Mode().String()
+	info.Ext = strings.ToLower(strings.TrimPrefix(path.Ext(st.Name()), "."))
+	if !st.IsDir() {
+		info.Size = st.Size()
+		info.Files = 1
+		// Remote archives are not enterable (the vfs layer reports a clear
+		// error), so they are not flagged as archives.
+		return info
+	}
+	s.fillRemoteTree(&info, vpath)
+	return info
+}
+
+// fillRemoteTree adds recursive size and entry counts to info by walking a
+// remote directory tree. Read errors are recorded but do not stop the walk.
+func (s *FS) fillRemoteTree(info *PathInfo, vpath string) {
+	ctx := s.context()
+	entries, err := vfs.ListDir(ctx, vpath, true)
+	if err != nil {
+		if info.Error == "" {
+			info.Error = err.Error()
+		}
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir {
+			info.Folders++
+			s.fillRemoteTree(info, vfs.Join(vpath, e.Name))
+			continue
+		}
+		info.Files++
+		info.Size += e.Size
+	}
 }
 
 func (s *FS) fillReal(info *PathInfo, realPath string) {

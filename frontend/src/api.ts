@@ -19,6 +19,7 @@ import type {
   ListResult,
   OpResult,
   PathInfo,
+  NetLocation,
   Progress,
   RenamePair,
   RunRequest,
@@ -49,6 +50,7 @@ declare global {
         Viewer: Record<string, AnyFn>;
         ConfigService: Record<string, AnyFn>;
         Terminal: Record<string, AnyFn>;
+        Network: Record<string, AnyFn>;
       };
     };
     runtime?: Runtime;
@@ -116,6 +118,13 @@ export const api = {
 
   loadConfig: () => bindings().ConfigService.Load() as Promise<AppConfig>,
   saveConfig: (cfg: AppConfig) => bindings().ConfigService.Save(cfg) as Promise<string>,
+
+  netSetLocations: (locs: NetLocation[]) =>
+    bindings().Network.SetLocations(locs) as Promise<string>,
+  netLocations: () => bindings().Network.Locations() as Promise<NetLocation[]>,
+  netTest: (loc: NetLocation) => bindings().Network.Test(loc) as Promise<string>,
+  netDisconnect: (id: string) => bindings().Network.Disconnect(id) as Promise<string>,
+  netDisconnectAll: () => bindings().Network.DisconnectAll() as Promise<string>,
 
   termStart: (dir: string, cols: number, rows: number) =>
     bindings().Terminal.Start(dir, cols, rows) as Promise<TerminalStartResult>,

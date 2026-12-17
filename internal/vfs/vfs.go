@@ -13,6 +13,7 @@ package vfs
 import (
 	"context"
 	"fmt"
+	"go-commander/internal/remote"
 	"io"
 	"io/fs"
 	"os"
@@ -71,7 +72,11 @@ func isSep(b byte) bool { return b == '/' || b == '\\' }
 // Split splits a virtual path into the real on-disk path and the path inside
 // the archive. innerPath is "" when the path does not traverse into an archive
 // and "." when the path is the root of an archive.
+// Network paths (scheme://host/...) never traverse into archives.
 func Split(vpath string) (realPath, innerPath string) {
+	if remote.IsRemote(vpath) {
+		return vpath, ""
+	}
 	for start := 0; start <= len(vpath); {
 		end := start
 		for end < len(vpath) && !isSep(vpath[end]) {
@@ -168,6 +173,9 @@ func resolveReal(vpath string) (string, string, bool) {
 // When showHidden is true (the default is false), entries carrying the hidden
 // or system attribute are included on the real file system.
 func ListDir(ctx context.Context, vpath string, showHidden ...bool) ([]Entry, error) {
+	if IsRemote(vpath) {
+		return listRemote(ctx, vpath)
+	}
 	realPath, innerPath, real := resolveReal(vpath)
 	if real {
 		return listReal(realPath, len(showHidden) > 0 && showHidden[0])
@@ -253,9 +261,12 @@ func sortEntries(entries []Entry) {
 	})
 }
 
-// OpenFile opens a real file or a file inside an archive for reading and
-// returns its FileInfo.
+// OpenFile opens a real file, a file inside an archive or a file on a
+// network location for reading and returns its FileInfo.
 func OpenFile(ctx context.Context, vpath string) (io.ReadCloser, fs.FileInfo, error) {
+	if IsRemote(vpath) {
+		return openRemote(ctx, vpath)
+	}
 	realPath, innerPath, real := resolveReal(vpath)
 	if real {
 		if innerPath == "" {
@@ -292,8 +303,12 @@ func OpenFile(ctx context.Context, vpath string) (io.ReadCloser, fs.FileInfo, er
 	return f, info, nil
 }
 
-// Stat returns an Entry describing the virtual path (real or in-archive).
+// Stat returns an Entry describing the virtual path (real, in-archive or on
+// a network location).
 func Stat(ctx context.Context, vpath string) (Entry, error) {
+	if IsRemote(vpath) {
+		return statRemote(ctx, vpath)
+	}
 	realPath, innerPath, real := resolveReal(vpath)
 	if real {
 		info, err := os.Stat(realPath)

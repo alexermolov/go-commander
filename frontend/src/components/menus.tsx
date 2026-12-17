@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bookmark, HardDrive, Plus, Trash2, X } from 'lucide-react';
+import { Bookmark, Globe, HardDrive, Plus, Trash2, X } from 'lucide-react';
 import type { Bookmark as BookmarkType, Drive } from '../types';
 import { useI18n } from '../i18n';
 import { formatSize, uid } from '../utils';
@@ -166,18 +166,23 @@ export function BookmarksMenu({ bookmarks, currentPath, onGo, onAdd, onRemove, o
 interface DrivesProps {
   drives: Drive[];
   onPick: (path: string) => void;
+  onAddNetwork: () => void;
   onClose: () => void;
 }
 
-export function DrivesMenu({ drives, onPick, onClose }: DrivesProps) {
+export function DrivesMenu({ drives, onPick, onAddNetwork, onClose }: DrivesProps) {
   const { t } = useI18n();
   const boxRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
+  const remoteCount = drives.filter((d) => d.kind === 'remote').length;
+  // The list plus one trailing "add network location" row.
+  const rowCount = drives.length + 1;
+  const addIndex = drives.length;
 
   // Keep the highlighted row within bounds as the list changes.
   useEffect(() => {
-    setActive((i) => Math.min(Math.max(i, 0), Math.max(drives.length - 1, 0)));
-  }, [drives.length]);
+    setActive((i) => Math.min(Math.max(i, 0), Math.max(rowCount - 1, 0)));
+  }, [rowCount]);
 
   // Scroll the highlighted row into view.
   useEffect(() => {
@@ -222,6 +227,10 @@ export function DrivesMenu({ drives, onPick, onClose }: DrivesProps) {
       if (e.key === 'Enter') {
         e.stopPropagation();
         e.preventDefault();
+        if (active >= addIndex) {
+          onAddNetwork();
+          return;
+        }
         const target = drives[active];
         if (target) {
           onPick(target.path);
@@ -234,7 +243,7 @@ export function DrivesMenu({ drives, onPick, onClose }: DrivesProps) {
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [onClose, onPick, drives, active]);
+  }, [onClose, onPick, onAddNetwork, drives, active, addIndex]);
 
   return (
     <div className="modal-backdrop">
@@ -256,15 +265,29 @@ export function DrivesMenu({ drives, onPick, onClose }: DrivesProps) {
               onMouseEnter={() => setActive(i)}
             >
               <span className="popup-item-label">
-                {d.path} {d.label ? `(${d.label})` : ''}
+                {d.kind === 'remote' ? <Globe size={12} /> : null} {d.path} {d.label ? `(${d.label})` : ''}
               </span>
               <span className="popup-item-path">
                 {d.total > 0
                   ? t('menu.freeOf', { free: formatSize(d.free), total: formatSize(d.total) })
-                  : d.kind}
+                  : d.kind === 'remote'
+                    ? t('menu.networkLocation')
+                    : d.kind}
               </span>
             </div>
           ))}
+          {remoteCount === 0 ? (
+            <div
+              className={`popup-item popup-item-add${active === addIndex ? ' popup-item-active' : ''}`}
+              onClick={onAddNetwork}
+              onMouseEnter={() => setActive(addIndex)}
+            >
+              <span className="popup-item-label">
+                <Globe size={12} /> {t('menu.addNetwork')}
+              </span>
+              <span className="popup-item-path">{t('menu.addNetworkHint')}</span>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

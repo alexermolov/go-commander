@@ -15,7 +15,7 @@ package fsops
 
 import (
 	"context"
-	"errors"
+	"go-commander/internal/vfs"
 	"sync"
 )
 
@@ -40,7 +40,8 @@ type ConflictError struct{ Path string }
 func (e *ConflictError) Error() string { return "target already exists: " + e.Path }
 
 // ErrVirtual reports an operation attempted on a path inside an archive.
-var ErrVirtual = errors.New("operation is not supported inside an archive")
+// It is shared with the vfs layer, which defines it.
+var ErrVirtual = vfs.ErrVirtual
 
 // Manager runs file operations and tracks cancellation handles.
 type Manager struct {

@@ -102,6 +102,10 @@ type copyRun struct {
 	// plan so failPlan can advance over whatever remains of it.
 	planDone  int64
 	planFiles int
+	// uniquify returns a not-yet-existing path next to dst, preferring the
+	// given name. The local pipelines use uniqueName (os-based); the remote
+	// pipeline substitutes a vfs-aware variant.
+	uniquify func(dst, preferred string) string
 }
 
 // progressState accumulates and throttles progress events.
@@ -171,6 +175,17 @@ func (m *Manager) Run(opts CopyOptions) ([]string, error) {
 			return nil, ErrVirtual
 		}
 	}
+	// Network locations (SFTP/FTP/WebDAV/SMB) go through a dedicated pipeline
+	// that reads and writes via the vfs layer, so any local/remote combination
+	// works. UNC paths (\\server\share) are handled by the OS and stay local.
+	if vfs.IsRemote(opts.DestDir) {
+		return m.runRemote(opts)
+	}
+	for _, s := range opts.Sources {
+		if vfs.IsRemote(s) {
+			return m.runRemote(opts)
+		}
+	}
 	if st, err := os.Stat(opts.DestDir); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("destination %q is not a directory", opts.DestDir)
 	}
@@ -196,6 +211,7 @@ func (m *Manager) Run(opts CopyOptions) ([]string, error) {
 	ps.emit(true)
 
 	r := &copyRun{opts: opts, ps: ps}
+	r.uniquify = uniqueName
 	err := r.runPlans(ctx, plans)
 	ps.finish(err)
 	return r.skipped, err
@@ -661,7 +677,7 @@ func (r *copyRun) resolveConflict(ctx context.Context, mode, dst string, st os.F
 		}
 		return conflictDecision{dst: dst, skip: true}, nil
 	case ConflictRename:
-		return conflictDecision{dst: uniqueName(dst, newName)}, nil
+		return conflictDecision{dst: r.uniquify(dst, newName)}, nil
 	case ConflictOverwrite:
 		return conflictDecision{dst: dst, overwrite: true}, nil
 	default: // ConflictAbort

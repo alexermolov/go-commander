@@ -8,13 +8,14 @@ import {
   CopyMoveDialog,
   DeleteDialog,
   ExtractDialog,
+  NetworkDialog,
   PromptDialog,
   PropertiesDialog,
 } from './dialogs';
 import type { BulkRenameEntry } from './dialogs';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { ViewerState } from '../types';
+import type { NetLocation, ViewerState } from '../types';
 import { baseName, joinPath } from '../utils';
 
 export type Dialog =
@@ -27,29 +28,34 @@ export type Dialog =
   | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
   | { kind: 'delete'; targets: string[]; names: string[] }
   | { kind: 'properties'; path: string }
+  | { kind: 'network' }
   | { kind: 'newitemhours'; defaultValue: string };
 
 interface DialogHostProps {
   dialog: Dialog | null;
   /** Directory new entries are created in and renames happen relative to. */
   dir: string;
+  locations: NetLocation[];
   onClose: () => void;
   onRefresh: () => void;
   onRefreshBoth: () => void;
   onOpenViewer: (state: ViewerState) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
   onSetNewItemHours: (hours: number) => void;
+  onSaveLocations: (locations: NetLocation[]) => void;
 }
 
 export default function DialogHost({
   dialog,
   dir,
+  locations,
   onClose,
   onRefresh,
   onRefreshBoth,
   onOpenViewer,
   onToast,
   onSetNewItemHours,
+  onSaveLocations,
 }: DialogHostProps) {
   const { t } = useI18n();
 
@@ -189,6 +195,15 @@ export default function DialogHost({
 
       {dialog?.kind === 'properties' ? (
         <PropertiesDialog path={dialog.path} onClose={onClose} onToast={onToast} />
+      ) : null}
+
+      {dialog?.kind === 'network' ? (
+        <NetworkDialog
+          locations={locations}
+          onClose={onClose}
+          onSave={onSaveLocations}
+          onToast={onToast}
+        />
       ) : null}
 
       {dialog?.kind === 'newitemhours' ? (

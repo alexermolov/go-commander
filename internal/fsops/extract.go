@@ -37,7 +37,16 @@ func (m *Manager) Extract(req ExtractRequest) error {
 	if st, err := os.Stat(req.DestDir); err != nil || !st.IsDir() {
 		return fmt.Errorf("destination %q is not a directory", req.DestDir)
 	}
+	// Extraction unpacks into a real directory; a network destination would
+	// need the remote copy pipeline. Copy the archive to the network location
+	// after extracting locally instead.
+	if vfs.IsRemote(req.DestDir) {
+		return errors.New("extracting to network locations is not supported; extract locally and copy the result")
+	}
 	for _, src := range req.Sources {
+		if vfs.IsRemote(src) {
+			return errors.New("extracting archives stored on network locations is not supported; copy the archive to a local folder first")
+		}
 		if !vfs.IsVirtual(src) && !vfs.IsEnterableName(src) {
 			return fmt.Errorf("%s: not an archive", src)
 		}
@@ -72,13 +81,15 @@ func (m *Manager) Extract(req ExtractRequest) error {
 	ps := m.newProgress(req.OpID, "extract", total, totalFiles)
 	ps.emit(true)
 
-	err := (&copyRun{opts: CopyOptions{
+	r := &copyRun{opts: CopyOptions{
 		OpID:       req.OpID,
 		Op:         "copy",
 		DestDir:    req.DestDir,
 		Mode:       req.Mode,
 		OnConflict: req.OnConflict,
-	}, ps: ps}).runPlans(ctx, plans)
+	}, ps: ps}
+	r.uniquify = uniqueName
+	err := r.runPlans(ctx, plans)
 	ps.finish(err)
 	return err
 }

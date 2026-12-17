@@ -19,6 +19,7 @@ import type {
   Bookmark,
   Drive,
   FoundEntry,
+  NetLocation,
   PanelState,
   Session,
   Side,
@@ -34,6 +35,7 @@ import {
   formatSize,
   hostDirOf,
   innerPathOf,
+  isRemotePath,
   isVirtualPath,
   joinPath,
   parentOf,
@@ -75,6 +77,7 @@ export default function App() {
   });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [locations, setLocations] = useState<NetLocation[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [drivesMenu, setDrivesMenu] = useState<Side | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -198,6 +201,11 @@ export default function App() {
         if (isWails()) {
           home = await api.homeDir();
           cfg = await api.loadConfig();
+          // Locations carry network credentials; the backend needs them before
+          // Drives() lists the saved locations as pseudo-drives.
+          const locs = cfg.locations ?? [];
+          await api.netSetLocations(locs);
+          setLocations(locs);
           setDrives(await api.drives());
         }
       } catch {
@@ -227,8 +235,7 @@ export default function App() {
     })();
   }, [load]);
 
-  // Persist config (bookmarks + session: paths, sorts and cursor positions),
-  // debounced.
+  // Persist config (bookmarks, network locations and session state), debounced.
   useEffect(() => {
     if (!booted || !isWails()) {
       return;
@@ -236,15 +243,15 @@ export default function App() {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       void api
-        .saveConfig({ bookmarks, session: buildSession(panels) })
+        .saveConfig({ bookmarks, locations, session: buildSession(panels) })
         .catch(() => undefined);
     }, 700);
-  }, [bookmarks, panels, booted]);
+  }, [bookmarks, locations, panels, booted]);
 
   // Keep the latest state reachable for a best-effort flush when the window
   // closes, so anything within the debounce window is not lost.
-  const sessionRef = useRef({ bookmarks, panels, booted });
-  sessionRef.current = { bookmarks, panels, booted };
+  const sessionRef = useRef({ bookmarks, locations, panels, booted });
+  sessionRef.current = { bookmarks, locations, panels, booted };
 
   useEffect(() => {
     if (!isWails()) {
@@ -257,7 +264,7 @@ export default function App() {
       }
       window.clearTimeout(saveTimer.current);
       void api
-        .saveConfig({ bookmarks: latest.bookmarks, session: buildSession(latest.panels) })
+        .saveConfig({ bookmarks: latest.bookmarks, locations: latest.locations, session: buildSession(latest.panels) })
         .catch(() => undefined);
     };
     window.addEventListener('beforeunload', flush);
@@ -975,6 +982,23 @@ export default function App() {
     setBookmarks((prev) => prev.filter((b) => b.id !== id));
   }, []);
 
+  // saveLocations applies a new set of network locations: the backend drops
+  // connections of removed or changed entries, and the drives list refreshes
+  // so the pseudo-drives follow. Persistence happens via the config effect.
+  const saveLocations = useCallback(
+    (locs: NetLocation[]) => {
+      setLocations(locs);
+      if (isWails()) {
+        void api
+          .netSetLocations(locs)
+          .then(() => api.drives())
+          .then((d) => setDrives(d))
+          .catch(() => undefined);
+      }
+    },
+    [],
+  );
+
   const bmCurrent = useCallback(() => {
     addBookmark({ id: uid(), label: baseName(tab.path) || tab.path, path: tab.path });
   }, [addBookmark, tab.path]);
@@ -994,11 +1018,16 @@ export default function App() {
       if (host) {
         return host;
       }
+      // The embedded shell needs a real local directory; network locations
+      // and their entries fall back to the closest real parent (none yet).
+      if (isRemotePath(current.path)) {
+        return '';
+      }
       const entry = rowsFor(panel)[current.cursor]?.entry;
-      if (entry?.isDir) {
+      if (entry?.isDir && !isRemotePath(joinPath(current.path, entry.name))) {
         return joinPath(current.path, entry.name);
       }
-      return current.path;
+      return isRemotePath(current.path) ? '' : current.path;
     },
     [panels],
   );
@@ -1296,6 +1325,7 @@ export default function App() {
     sort: (key) => sortBy(side, key),
     showBookmarks: () => setBookmarksOpen(true),
     addBookmark: bmCurrent,
+    showNetwork: () => setDialog({ kind: 'network' }),
     setLang,
     setTheme,
     calcSize: () => computeSize(side, true),
@@ -1350,12 +1380,14 @@ export default function App() {
       <DialogHost
         dialog={dialog}
         dir={tab.path}
+        locations={locations}
         onClose={() => setDialog(null)}
         onRefresh={() => refresh(side)}
         onRefreshBoth={refreshBoth}
         onOpenViewer={setViewer}
         onToast={addToast}
         onSetNewItemHours={(h) => setNewItemHours(h)}
+        onSaveLocations={saveLocations}
       />
 
       {bookmarksOpen ? (
@@ -1379,6 +1411,10 @@ export default function App() {
             const target = drivesMenu;
             setDrivesMenu(null);
             goTo(target, p);
+          }}
+          onAddNetwork={() => {
+            setDrivesMenu(null);
+            setDialog({ kind: 'network' });
           }}
           onClose={() => setDrivesMenu(null)}
         />

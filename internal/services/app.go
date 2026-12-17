@@ -1,6 +1,10 @@
 package services
 
-import "context"
+import (
+	"context"
+
+	"go-commander/internal/remote"
+)
 
 // App aggregates the bound services and wires them into the Wails lifecycle.
 // App itself is never passed to options.App.Bind, so its methods (such as
@@ -11,6 +15,7 @@ type App struct {
 	Viewer   *Viewer
 	Config   *ConfigService
 	Terminal *Terminal
+	Network  *Network
 }
 
 // NewApp constructs all bound services.
@@ -21,6 +26,7 @@ func NewApp() *App {
 		Viewer:   &Viewer{},
 		Config:   &ConfigService{},
 		Terminal: &Terminal{},
+		Network:  &Network{},
 	}
 }
 
@@ -37,9 +43,11 @@ func (a *App) Startup(ctx context.Context) {
 func (a *App) Shutdown(ctx context.Context) {
 	a.FS.close()
 	a.Terminal.StopAll()
+	// Close cached network connections (SFTP/FTP/WebDAV/SMB) politely.
+	remote.Default().Close()
 }
 
 // Bindings returns the services to register with options.App.Bind.
 func (a *App) Bindings() []interface{} {
-	return []interface{}{a.FS, a.Ops, a.Viewer, a.Config, a.Terminal}
+	return []interface{}{a.FS, a.Ops, a.Viewer, a.Config, a.Terminal, a.Network}
 }

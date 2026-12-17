@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"go-commander/internal/remote"
 )
 
 // ConfigService persists bookmarks and the last session.
@@ -20,8 +22,9 @@ type Bookmark struct {
 
 // AppConfig is the persisted application configuration.
 type AppConfig struct {
-	Bookmarks []Bookmark      `json:"bookmarks"`
-	Session   json.RawMessage `json:"session,omitempty"`
+	Bookmarks []Bookmark        `json:"bookmarks"`
+	Locations []remote.Location `json:"locations,omitempty"`
+	Session   json.RawMessage   `json:"session,omitempty"`
 }
 
 func configPath() string {

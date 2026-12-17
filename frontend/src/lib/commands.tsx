@@ -18,6 +18,7 @@ import {
   FileDiff,
   FilePlus,
   FolderPlus,
+  Globe as GlobeIcon,
   HardDrive,
   Info,
   Languages,
@@ -81,6 +82,7 @@ export interface CommandActions {
   sort: (key: SortKey) => void;
   showBookmarks: () => void;
   addBookmark: () => void;
+  showNetwork: () => void;
   setLang: (lang: Language) => void;
   setTheme: (theme: Theme) => void;
   calcSize: () => void;
@@ -473,6 +475,13 @@ export function buildCommands(
       shortcut: 'Ctrl+Shift+D',
       icon: <Star size={14} />,
       action: a.addBookmark,
+    },
+    {
+      id: 'network-locations',
+      group: t('palette.group.bookmarks'),
+      label: t('cmd.networkLocations'),
+      icon: <GlobeIcon size={14} />,
+      action: a.showNetwork,
     },
     {
       id: 'lang-ru',

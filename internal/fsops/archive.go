@@ -77,6 +77,16 @@ func (m *Manager) Archive(req ArchiveRequest) error {
 	if strings.TrimSpace(req.DestPath) == "" {
 		return errors.New("archive path is empty")
 	}
+	// Archiving streams straight into a local file; network locations are not
+	// supported as either side yet (copy to a local folder first).
+	if vfs.IsRemote(req.DestPath) {
+		return errors.New("creating archives on network locations is not supported")
+	}
+	for _, s := range req.Sources {
+		if vfs.IsRemote(s) {
+			return errors.New("archiving from network locations is not supported; copy the files to a local folder first")
+		}
+	}
 	if vfs.IsVirtual(req.DestPath) {
 		return ErrVirtual
 	}

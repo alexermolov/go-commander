@@ -22,11 +22,34 @@ export function isArchiveName(name: string): boolean {
 
 const SEP = '\\';
 
+// Remote paths use URI syntax: sftp://host[:port]/path. Credentials come from
+// saved network locations, never from the path itself.
+const REMOTE_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+export function isRemotePath(p: string): boolean {
+  return REMOTE_RE.test(p);
+}
+
+// remoteRoot returns "scheme://authority" of a remote path, or null.
+export function remoteRoot(p: string): string | null {
+  const m = p.match(/^([a-z][a-z0-9+.-]*:\/\/[^\\/?#]+)/i);
+  return m ? m[1] : null;
+}
+
 export function isSep(ch: string): boolean {
   return ch === '/' || ch === '\\';
 }
 
 export function baseName(p: string): string {
+  if (isRemotePath(p)) {
+    const root = remoteRoot(p);
+    const rel = root ? p.slice(root.length).replace(/[\\/]+$/, '') : '';
+    if (!rel) {
+      // the location root: show the authority (host[:port])
+      return root ? root.slice(root.indexOf('://') + 3) : p;
+    }
+    return rel.slice(rel.lastIndexOf('/') + 1);
+  }
   const s = p.replace(/[\\/]+$/, '');
   const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
   return i < 0 ? s : s.slice(i + 1);
@@ -34,6 +57,19 @@ export function baseName(p: string): string {
 
 // parentOf returns the parent location of a virtual path, or null for roots.
 export function parentOf(p: string): string | null {
+  if (isRemotePath(p)) {
+    const root = remoteRoot(p);
+    if (!root) {
+      return null;
+    }
+    const rel = p.slice(root.length).replace(/[\\/]+$/, '');
+    if (!rel) {
+      return null; // the location root has no parent
+    }
+    const i = rel.lastIndexOf('/');
+    const parentRel = i < 0 ? '' : rel.slice(0, i);
+    return parentRel ? `${root}/${parentRel}` : `${root}/`;
+  }
   const s = p.replace(/[\\/]+$/, '');
   if (!s) {
     return null;
@@ -54,8 +90,12 @@ export function parentOf(p: string): string | null {
   return parent;
 }
 
-// joinPath appends a child to a location, preserving the archive-root marker.
+// joinPath appends a child to a location, preserving the archive-root marker
+// and the URI syntax of remote paths.
 export function joinPath(p: string, name: string): string {
+  if (isRemotePath(p)) {
+    return p.replace(/\/+$/, '') + '/' + name;
+  }
   if (p.endsWith('\\') || p.endsWith('/')) {
     return p + name;
   }
@@ -64,6 +104,9 @@ export function joinPath(p: string, name: string): string {
 
 // isVirtualPath reports whether the path traverses into an archive.
 export function isVirtualPath(p: string): boolean {
+  if (isRemotePath(p)) {
+    return false; // archives on remote hosts are not enterable
+  }
   const endsWithSep = /[\\/]$/.test(p);
   const comps = p.replace(/[\\/]+$/, '').split(/[\\/]+/);
   for (let i = 0; i < comps.length; i++) {

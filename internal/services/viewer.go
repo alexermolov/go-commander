@@ -91,11 +91,14 @@ func readDocument(r io.Reader, info fs.FileInfo, mime string) (textview.Result, 
 }
 
 // Write saves content to a real file (editing is not supported inside
-// archives). Missing parent directories are created so "Save as" can target a
-// new location.
+// archives) or to a network location. Missing parent directories are created
+// so "Save as" can target a new location.
 func (s *Viewer) Write(vpath, content string) string {
 	if vfs.IsVirtual(vpath) {
 		return fsops.ErrVirtual.Error()
+	}
+	if vfs.IsRemote(vpath) {
+		return s.writeRemote(vpath, []byte(content))
 	}
 	if err := os.MkdirAll(filepath.Dir(vpath), 0o755); err != nil {
 		return err.Error()
@@ -106,20 +109,68 @@ func (s *Viewer) Write(vpath, content string) string {
 	return ""
 }
 
-// SaveCopy copies the raw bytes of srcPath (which may live inside an archive)
-// to a real destination file. It backs the viewer's "Save copy" / "Save as"
-// actions, letting archive entries be exported to disk instead of only being
-// opened through a short-lived temporary file.
+// writeRemote saves content to a path on a network location through the vfs
+// layer, creating missing parent directories first.
+func (s *Viewer) writeRemote(vpath string, content []byte) string {
+	ctx := s.context()
+	if dir := vfs.Parent(vpath); dir != "" {
+		if err := vfs.Mkdir(ctx, dir); err != nil {
+			return err.Error()
+		}
+	}
+	wc, err := vfs.Create(ctx, vpath, int64(len(content)))
+	if err != nil {
+		return err.Error()
+	}
+	if _, err := wc.Write(content); err != nil {
+		wc.Close()
+		return err.Error()
+	}
+	if err := wc.Close(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// SaveCopy copies the raw bytes of srcPath (which may live inside an archive
+// or on a network location) to a real or remote destination file. It backs the
+// viewer's "Save copy" / "Save as" actions, letting archive entries be
+// exported to disk instead of only being opened through a short-lived
+// temporary file.
 func (s *Viewer) SaveCopy(srcPath, destPath string) string {
 	if vfs.IsVirtual(destPath) {
 		return fsops.ErrVirtual.Error()
 	}
-	rc, _, err := vfs.OpenFile(s.context(), srcPath)
+	ctx := s.context()
+	rc, info, err := vfs.OpenFile(ctx, srcPath)
 	if err != nil {
 		return err.Error()
 	}
 	defer rc.Close()
 
+	size := int64(-1)
+	if info != nil {
+		size = info.Size()
+	}
+	if vfs.IsRemote(destPath) {
+		if dir := vfs.Parent(destPath); dir != "" {
+			if err := vfs.Mkdir(ctx, dir); err != nil {
+				return err.Error()
+			}
+		}
+		wc, err := vfs.Create(ctx, destPath, size)
+		if err != nil {
+			return err.Error()
+		}
+		if _, err := io.Copy(wc, rc); err != nil {
+			wc.Close()
+			return err.Error()
+		}
+		if err := wc.Close(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return err.Error()
 	}

@@ -42,7 +42,7 @@ export interface PathInfo {
   error?: string;
 }
 
-export type DriveKind = 'fixed' | 'removable' | 'network' | 'cdrom' | 'ram' | 'unknown';
+export type DriveKind = 'fixed' | 'removable' | 'network' | 'remote' | 'cdrom' | 'ram' | 'unknown';
 
 export interface Drive {
   path: string;
@@ -222,6 +222,20 @@ export interface Bookmark {
   path: string;
 }
 
+// A saved network location (SFTP/FTP/WebDAV/SMB); mirrors remote.Location.
+export interface NetLocation {
+  id: string;
+  name: string;
+  kind: 'sftp' | 'ftp' | 'webdav' | 'smb' | 'mtp';
+  host: string;
+  port?: number; // 0 = protocol default
+  user?: string;
+  secret?: string; // password / key passphrase, stored in the local config
+  keyPath?: string; // private key file (SFTP only)
+  path?: string; // initial directory, or "/share/subdir" for SMB
+  secure?: boolean; // FTPS (explicit TLS) / WebDAV over https
+}
+
 export interface SessionTab {
   path: string;
   sort?: Sort;
@@ -238,6 +252,7 @@ export interface Session {
 
 export interface AppConfig {
   bookmarks: Bookmark[];
+  locations?: NetLocation[];
   session?: Session;
 }
 

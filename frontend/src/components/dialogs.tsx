@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Copy, FileArchive, Loader2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Copy, FileArchive, Globe, Loader2, Plug, Trash2, X } from 'lucide-react';
 import { api, copyText, onCopyConflict, onCopyError, onDeleteError, onProgress } from '../api';
-import type { CopyConflictEvent, PathInfo, Progress } from '../types';
+import type { CopyConflictEvent, NetLocation, PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
 import { handleModalKeyDown } from '../hooks/modalKeys';
 import { baseName, formatCount, formatDate, formatSize, isVirtualPath, joinPath, parentOf, uid } from '../utils';
@@ -1524,6 +1524,292 @@ export function PropertiesDialog({ path, onClose, onToast }: PropertiesProps) {
           </button>
           <button className="btn btn-primary" onClick={onClose}>
             {t('common.close')}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Network locations
+
+interface NetworkProps {
+  locations: NetLocation[];
+  onClose: () => void;
+  /** Persisted after the backend was told about the new set. */
+  onSave: (locations: NetLocation[]) => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+const NET_KINDS: NetLocation['kind'][] = ['sftp', 'ftp', 'webdav', 'smb'];
+
+const DEFAULT_PORTS: Record<NetLocation['kind'], number> = {
+  sftp: 22,
+  ftp: 21,
+  webdav: 80,
+  smb: 445,
+  mtp: 0,
+};
+
+function emptyLocation(): NetLocation {
+  return { id: uid(), name: '', kind: 'sftp', host: '', port: 0, user: '', secret: '', keyPath: '', path: '', secure: false };
+}
+
+// NetworkDialog manages the saved network locations (SFTP/FTP/WebDAV/SMB):
+// add, edit, delete, test. Locations carry the credentials; paths like
+// "sftp://host/dir" resolve against them by scheme and host.
+export function NetworkDialog({ locations, onClose, onSave, onToast }: NetworkProps) {
+  const { t } = useI18n();
+  const [items, setItems] = useState<NetLocation[]>(() => locations.map((l) => ({ ...l })));
+  const [selectedId, setSelectedId] = useState<string | null>(locations[0]?.id ?? null);
+  const [testing, setTesting] = useState(false);
+  const [testOk, setTestOk] = useState(false);
+  const [error, setError] = useState('');
+  const modalRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = modalRef.current?.querySelector<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    el?.focus();
+  }, []);
+
+  const selected = items.find((l) => l.id === selectedId) ?? null;
+
+  const patch = (patchObj: Partial<NetLocation>) => {
+    setTestOk(false);
+    setError('');
+    if (!selected) {
+      return;
+    }
+    setItems((prev) => prev.map((l) => (l.id === selected.id ? { ...l, ...patchObj } : l)));
+  };
+
+  const add = () => {
+    const loc = emptyLocation();
+    setItems((prev) => [...prev, loc]);
+    setSelectedId(loc.id);
+    setTestOk(false);
+    setError('');
+  };
+
+  const remove = () => {
+    if (!selected) {
+      return;
+    }
+    setItems((prev) => prev.filter((l) => l.id !== selected.id));
+    setSelectedId((prevId) => {
+      if (prevId !== selected.id) {
+        return prevId;
+      }
+      const rest = items.filter((l) => l.id !== selected.id);
+      return rest[0]?.id ?? null;
+    });
+    setTestOk(false);
+    setError('');
+  };
+
+  const test = async () => {
+    if (!selected) {
+      return;
+    }
+    setTesting(true);
+    setTestOk(false);
+    setError('');
+    const err = await api.netTest(selected);
+    setTesting(false);
+    if (err) {
+      setError(err);
+    } else {
+      setTestOk(true);
+    }
+  };
+
+  const save = () => {
+    const clean = items
+      .filter((l) => l.host.trim())
+      .map((l) => ({
+        ...l,
+        name: l.name.trim() || l.host.trim(),
+        host: l.host.trim(),
+        port: l.port || 0,
+        path: (l.path ?? '').trim(),
+        user: (l.user ?? '').trim(),
+        secret: l.secret ?? '',
+        keyPath: (l.keyPath ?? '').trim(),
+        secure: l.secure ?? false,
+      }));
+    const dup = clean.some((l, i) =>
+      clean.some(
+        (o, j) =>
+          j !== i &&
+          o.kind === l.kind &&
+          o.host.toLowerCase() === l.host.toLowerCase() &&
+          (o.port || DEFAULT_PORTS[o.kind]) === (l.port || DEFAULT_PORTS[l.kind]),
+      ),
+    );
+    if (dup) {
+      setError(t('net.duplicate'));
+      return;
+    }
+    onSave(clean);
+    onClose();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) =>
+    handleModalKeyDown(e, modalRef.current, { onClose });
+
+  return (
+    <div className="modal-backdrop">
+      <div ref={modalRef} className="modal modal-wide" onKeyDown={handleKeyDown}>
+        <header className="modal-header">
+          <span>
+            <Globe size={14} /> {t('net.title')}
+          </span>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body net-body">
+          <div className="net-list" ref={listRef}>
+            {items.length === 0 ? <div className="popup-empty">{t('net.empty')}</div> : null}
+            {items.map((l) => (
+              <div
+                key={l.id}
+                className={`popup-item${l.id === selectedId ? ' popup-item-active' : ''}`}
+                onClick={() => {
+                  setSelectedId(l.id);
+                  setTestOk(false);
+                  setError('');
+                }}
+              >
+                <span className="popup-item-label">{l.name || l.host || t('net.newLocation')}</span>
+                <span className="popup-item-path">
+                  {l.kind}://{l.host || '…'}
+                </span>
+                <button
+                  className="icon-btn popup-remove"
+                  title={t('net.remove')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedId((prevId) => {
+                      if (prevId !== l.id) {
+                        return prevId;
+                      }
+                      const rest = items.filter((o) => o.id !== l.id);
+                      return rest[0]?.id ?? null;
+                    });
+                    setItems((prev) => prev.filter((o) => o.id !== l.id));
+                  }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+            <button className="btn net-add" onClick={add}>
+              {t('net.add')}
+            </button>
+          </div>
+
+          {selected ? (
+            <div className="net-form">
+              <label className="field">
+                <span>{t('net.kind')}</span>
+                <select value={selected.kind} onChange={(e) => patch({ kind: e.target.value as NetLocation['kind'] })}>
+                  {NET_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {k.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>{t('net.name')}</span>
+                <input value={selected.name} onChange={(e) => patch({ name: e.target.value })} spellCheck={false} />
+              </label>
+              <label className="field">
+                <span>{t('net.host')}</span>
+                <input
+                  value={selected.host}
+                  onChange={(e) => patch({ host: e.target.value })}
+                  placeholder="nas.lan"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field">
+                <span>{t('net.port')}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={65535}
+                  value={selected.port || ''}
+                  placeholder={String(DEFAULT_PORTS[selected.kind])}
+                  onChange={(e) => patch({ port: parseInt(e.target.value, 10) || 0 })}
+                />
+              </label>
+              <label className="field">
+                <span>{t('net.user')}</span>
+                <input value={selected.user ?? ''} onChange={(e) => patch({ user: e.target.value })} spellCheck={false} />
+              </label>
+              <label className="field">
+                <span>{t('net.secret')}</span>
+                <input
+                  type="password"
+                  value={selected.secret ?? ''}
+                  onChange={(e) => patch({ secret: e.target.value })}
+                  spellCheck={false}
+                />
+              </label>
+              {selected.kind === 'sftp' ? (
+                <label className="field">
+                  <span>{t('net.keyPath')}</span>
+                  <input
+                    value={selected.keyPath ?? ''}
+                    onChange={(e) => patch({ keyPath: e.target.value })}
+                    placeholder="C:\Users\me\.ssh\id_rsa"
+                    spellCheck={false}
+                  />
+                </label>
+              ) : null}
+              <label className="field">
+                <span>{t('net.path')}</span>
+                <input
+                  value={selected.path ?? ''}
+                  onChange={(e) => patch({ path: e.target.value })}
+                  placeholder={selected.kind === 'smb' ? '/share/folder' : '/home/user'}
+                  spellCheck={false}
+                />
+              </label>
+              {selected.kind === 'ftp' || selected.kind === 'webdav' ? (
+                <label className="field-check">
+                  <input
+                    type="checkbox"
+                    checked={selected.secure ?? false}
+                    onChange={(e) => patch({ secure: e.target.checked })}
+                  />
+                  <span>{selected.kind === 'ftp' ? t('net.secureFtp') : t('net.secureDav')}</span>
+                </label>
+              ) : null}
+              {error ? <div className="modal-error">{error}</div> : null}
+              {testOk ? <div className="net-test-ok">{t('net.testOk')}</div> : null}
+            </div>
+          ) : (
+            <div className="net-form">
+              <div className="popup-empty">{t('net.selectOrAdd')}</div>
+            </div>
+          )}
+        </div>
+        <footer className="modal-footer">
+          <button className="btn" disabled={!selected || testing} onClick={() => void test()}>
+            {testing ? <Loader2 size={13} className="spin" /> : <Plug size={13} />}
+            {t('net.test')}
+          </button>
+          <button className="btn btn-primary" onClick={save}>
+            {t('common.save')}
+          </button>
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
           </button>
         </footer>
       </div>

@@ -1499,6 +1499,58 @@ kbd {
   font-size: 12px;
 }
 
+.net-body {
+  flex-direction: row;
+  align-items: stretch;
+  min-height: 320px;
+}
+
+.net-list {
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding-right: 8px;
+  border-right: 1px solid var(--border);
+}
+
+.net-add {
+  margin-top: 4px;
+}
+
+.net-form {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 12px;
+  align-content: start;
+  align-items: end;
+  min-width: 0;
+}
+
+.net-form .modal-error,
+.net-form .net-test-ok {
+  grid-column: 1 / -1;
+}
+
+.net-test-ok {
+  color: var(--accent, #4a9);
+  font-size: 12px;
+}
+
+.field-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.field-check input {
+  margin: 0;
+}
+
 .props-grid {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

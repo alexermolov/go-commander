@@ -41,6 +41,13 @@ func (m *Manager) Delete(req DeleteRequest) ([]string, error) {
 	if len(req.Paths) == 0 {
 		return nil, errors.New("nothing to delete")
 	}
+	// Deletes involving network locations go through the remote pipeline; local
+	// paths in the same request keep their recycle behavior there.
+	for _, p := range req.Paths {
+		if vfs.IsRemote(p) {
+			return m.deleteRemote(req)
+		}
+	}
 	for _, p := range req.Paths {
 		if vfs.IsVirtual(p) {
 			return nil, ErrVirtual
