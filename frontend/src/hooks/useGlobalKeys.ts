@@ -40,6 +40,8 @@ export interface GlobalKeyActions {
   startRename: () => void;
   startMkdir: () => void;
   startDelete: () => void;
+  startProperties: () => void;
+  copyPath: () => void;
   setFilter: (side: Side, value: string) => void;
 }
 
@@ -113,6 +115,11 @@ function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
     a.editPath();
     return;
   }
+  if (ctrl && e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+    e.preventDefault();
+    a.copyPath();
+    return;
+  }
   if (e.key === 'Tab' && !ctrl) {
     e.preventDefault();
     a.focusSide(o.otherSide);
@@ -183,6 +190,11 @@ function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
   if (e.altKey && e.key === 'F5') {
     e.preventDefault();
     a.startArchive();
+    return;
+  }
+  if (e.altKey && !ctrl && e.key === 'Enter') {
+    e.preventDefault();
+    a.startProperties();
     return;
   }
   // Shift+F10 and the dedicated Menu key open the native context menu.

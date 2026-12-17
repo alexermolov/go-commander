@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, isWails } from './api';
+import { api, copyText, isWails } from './api';
 import { useI18n } from './i18n';
 import { applyTheme, detectTheme, persistTheme } from './theme';
 import type { Theme } from './theme';
@@ -28,6 +28,7 @@ import type {
 import {
   archiveFileOf,
   baseName,
+  formatCount,
   hostDirOf,
   innerPathOf,
   isVirtualPath,
@@ -586,6 +587,32 @@ export default function App() {
     setDialog({ kind: 'bulkrename', entries: paths.map((p) => ({ name: baseName(p), path: p })) });
   }, [addToast, selectedPaths, t]);
 
+  const startProperties = useCallback(() => {
+    const cur = cursorEntry();
+    if (!cur) {
+      return;
+    }
+    setDialog({ kind: 'properties', path: cur.path });
+  }, [cursorEntry]);
+
+  // copyPaths copies the selected paths (or the cursor entry) to the clipboard,
+  // either in full or as bare names.
+  const copyPaths = useCallback(
+    async (names: boolean) => {
+      const paths = selectedPaths();
+      if (paths.length === 0) {
+        return;
+      }
+      const text = names ? paths.map((p) => baseName(p)).join('\n') : paths.join('\n');
+      const ok = await copyText(text);
+      addToast(
+        ok ? t('toast.copied', { n: formatCount(paths.length) }) : t('toast.copyFailed'),
+        ok ? 'info' : 'error',
+      );
+    },
+    [addToast, selectedPaths, t],
+  );
+
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
       mutate(s, (t) => ({
@@ -788,6 +815,8 @@ export default function App() {
       startRename,
       startMkdir,
       startDelete,
+      startProperties,
+      copyPath: () => void copyPaths(false),
       setFilter,
     },
   });
@@ -857,6 +886,9 @@ export default function App() {
     rename: startRename,
     bulkRename: startBulkRename,
     del: startDelete,
+    properties: startProperties,
+    copyPath: () => void copyPaths(false),
+    copyName: () => void copyPaths(true),
     contextMenu: openCursorContextMenu,
     toggleTerminal,
     terminalHere,

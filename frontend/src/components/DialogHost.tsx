@@ -8,6 +8,7 @@ import {
   CopyMoveDialog,
   DeleteDialog,
   PromptDialog,
+  PropertiesDialog,
 } from './dialogs';
 import type { BulkRenameEntry } from './dialogs';
 import { api } from '../api';
@@ -22,7 +23,8 @@ export type Dialog =
   | { kind: 'newfile'; base: string }
   | { kind: 'rename'; base: string; source: string }
   | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
-  | { kind: 'delete'; targets: string[]; names: string[] };
+  | { kind: 'delete'; targets: string[]; names: string[] }
+  | { kind: 'properties'; path: string };
 
 interface DialogHostProps {
   dialog: Dialog | null;
@@ -163,6 +165,10 @@ export default function DialogHost({
           onDone={onRefreshBoth}
           onToast={onToast}
         />
+      ) : null}
+
+      {dialog?.kind === 'properties' ? (
+        <PropertiesDialog path={dialog.path} onClose={onClose} onToast={onToast} />
       ) : null}
     </>
   );

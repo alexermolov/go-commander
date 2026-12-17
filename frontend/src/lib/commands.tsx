@@ -10,12 +10,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   Copy,
   Eye,
   FileArchive,
   FilePlus,
   FolderPlus,
   HardDrive,
+  Info,
   Languages,
   Menu,
   Palette as PaletteIcon,
@@ -63,6 +65,9 @@ export interface CommandActions {
   rename: () => void;
   bulkRename: () => void;
   del: () => void;
+  properties: () => void;
+  copyPath: () => void;
+  copyName: () => void;
   contextMenu: () => void;
   toggleTerminal: () => void;
   terminalHere: () => void;
@@ -275,6 +280,29 @@ export function buildCommands(
       shortcut: 'F8 / Del',
       icon: <Trash2 size={14} />,
       action: a.del,
+    },
+    {
+      id: 'copy-path',
+      group: t('palette.group.files'),
+      label: t('cmd.copyPath'),
+      shortcut: 'Ctrl+Shift+C',
+      icon: <ClipboardCopy size={14} />,
+      action: a.copyPath,
+    },
+    {
+      id: 'copy-name',
+      group: t('palette.group.files'),
+      label: t('cmd.copyName'),
+      icon: <ClipboardCopy size={14} />,
+      action: a.copyName,
+    },
+    {
+      id: 'properties',
+      group: t('palette.group.view'),
+      label: t('cmd.properties'),
+      shortcut: 'Alt+Enter',
+      icon: <Info size={14} />,
+      action: a.properties,
     },
     {
       id: 'context-menu',

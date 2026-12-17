@@ -23,6 +23,23 @@ export interface SplitInfo {
   virtual: boolean;
 }
 
+export interface PathInfo {
+  path: string;
+  name: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  isArchive: boolean;
+  virtual: boolean;
+  size: number; // recursive for directories
+  files: number;
+  folders: number;
+  modTime: number; // unix millis
+  mode: string;
+  attributes?: string;
+  ext: string;
+  error?: string;
+}
+
 export type DriveKind = 'fixed' | 'removable' | 'network' | 'cdrom' | 'ram' | 'unknown';
 
 export interface Drive {

@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, FileArchive, Loader2, X } from 'lucide-react';
-import { api, onDeleteError, onProgress } from '../api';
-import type { Progress } from '../types';
+import { AlertTriangle, ArrowRight, Copy, FileArchive, Loader2, X } from 'lucide-react';
+import { api, copyText, onDeleteError, onProgress } from '../api';
+import type { PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
-import { baseName, formatCount, formatSize, joinPath, parentOf, uid } from '../utils';
+import { baseName, formatCount, formatDate, formatSize, joinPath, parentOf, uid } from '../utils';
 
 // ---------------------------------------------------------------- Copy/Move
 
@@ -862,6 +862,137 @@ export function BulkRenameDialog({ entries, onClose, onDone, onToast }: BulkRena
           </button>
           <button className="btn" onClick={onClose} disabled={running}>
             {t('common.cancel')}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Properties
+
+interface PropertiesProps {
+  path: string;
+  onClose: () => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+export function PropertiesDialog({ path, onClose, onToast }: PropertiesProps) {
+  const { t, tn } = useI18n();
+  const [info, setInfo] = useState<PathInfo | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setInfo(null);
+    setError('');
+    api
+      .stat(path)
+      .then((res) => {
+        if (!alive) {
+          return;
+        }
+        setInfo(res);
+        if (res.error) {
+          setError(res.error);
+        }
+      })
+      .catch((e: unknown) => {
+        if (alive) {
+          setError(String(e));
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+
+  const copyPath = async () => {
+    const ok = await copyText(path);
+    onToast(
+      ok ? t('toast.copied', { n: formatCount(1) }) : t('toast.copyFailed'),
+      ok ? 'info' : 'error',
+    );
+  };
+
+  const type = info
+    ? info.isDir
+      ? t('props.typeFolder')
+      : info.isArchive
+        ? t('props.typeArchive')
+        : t('props.typeFile')
+    : '';
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal modal-wide">
+        <header className="modal-header">
+          <span>{t('dialog.properties.title')}</span>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body">
+          {error ? <div className="modal-error">{error}</div> : null}
+          {!info && !error ? (
+            <div className="props-loading">
+              <Loader2 size={14} className="spin" />
+              <span>{t('props.calculating')}</span>
+            </div>
+          ) : null}
+          {info ? (
+            <div className="props-grid">
+              <span className="props-key">{t('props.type')}</span>
+              <span className="props-val">{type}</span>
+
+              <span className="props-key">{t('props.path')}</span>
+              <span className="props-val props-path" title={info.path}>
+                {info.path}
+              </span>
+
+              <span className="props-key">{t('props.size')}</span>
+              <span className="props-val">{formatSize(info.size)}</span>
+
+              {info.isDir ? (
+                <>
+                  <span className="props-key">{t('props.contents')}</span>
+                  <span className="props-val">
+                    {t('props.contentsValue', {
+                      folders: tn('panel.folders', info.folders),
+                      files: tn('panel.files', info.files),
+                    })}
+                  </span>
+                </>
+              ) : null}
+
+              {info.modTime ? (
+                <>
+                  <span className="props-key">{t('props.modified')}</span>
+                  <span className="props-val">{formatDate(info.modTime)}</span>
+                </>
+              ) : null}
+
+              {info.attributes ? (
+                <>
+                  <span className="props-key">{t('props.attributes')}</span>
+                  <span className="props-val">{info.attributes}</span>
+                </>
+              ) : info.mode ? (
+                <>
+                  <span className="props-key">{t('props.permissions')}</span>
+                  <span className="props-val">{info.mode}</span>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <footer className="modal-footer">
+          <button className="btn" onClick={() => void copyPath()}>
+            <Copy size={13} />
+            {t('cmd.copyPath')}
+          </button>
+          <button className="btn btn-primary" onClick={onClose}>
+            {t('common.close')}
           </button>
         </footer>
       </div>

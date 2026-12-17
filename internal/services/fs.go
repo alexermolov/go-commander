@@ -3,8 +3,11 @@ package services
 import (
 	"context"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,4 +133,145 @@ func (s *FS) ContextMenu(vpath string, x, y int) string {
 // Exists reports whether a virtual path exists.
 func (s *FS) Exists(vpath string) bool {
 	return vfs.Exists(s.context(), vpath)
+}
+
+// PathInfo describes a file or folder for the properties dialog.
+type PathInfo struct {
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	IsDir      bool   `json:"isDir"`
+	IsSymlink  bool   `json:"isSymlink"`
+	IsArchive  bool   `json:"isArchive"`
+	Virtual    bool   `json:"virtual"`
+	Size       int64  `json:"size"` // recursive for directories
+	Files      int64  `json:"files"`
+	Folders    int64  `json:"folders"`
+	ModTime    int64  `json:"modTime"` // unix millis
+	Mode       string `json:"mode"`
+	Attributes string `json:"attributes,omitempty"`
+	Ext        string `json:"ext"`
+	Error      string `json:"error,omitempty"`
+}
+
+// Stat returns detailed information about a path, including the recursive size
+// and entry counts of directories. Paths inside archives report sizes from the
+// archive index and have no Windows attributes.
+func (s *FS) Stat(vpath string) PathInfo {
+	info := PathInfo{
+		Path:    vpath,
+		Virtual: vfs.IsVirtual(vpath),
+		Name:    filepath.Base(strings.TrimRight(vpath, `/\`)),
+	}
+	realPath, inner, isReal := vfs.Resolve(vpath)
+	if isReal {
+		s.fillReal(&info, realPath)
+	} else {
+		s.fillVirtual(&info, realPath, inner)
+	}
+	if info.Name == "" || info.Name == "." {
+		info.Name = realPath
+	}
+	info.IsArchive = !info.IsDir && vfs.IsEnterableName(info.Name)
+	return info
+}
+
+func (s *FS) fillReal(info *PathInfo, realPath string) {
+	lst, err := os.Lstat(realPath)
+	if err != nil {
+		info.Error = err.Error()
+		return
+	}
+	info.IsSymlink = lst.Mode()&os.ModeSymlink != 0
+	st := lst
+	if info.IsSymlink {
+		if target, terr := os.Stat(realPath); terr == nil {
+			st = target
+		}
+	}
+	info.IsDir = st.IsDir()
+	info.ModTime = st.ModTime().UnixMilli()
+	info.Mode = st.Mode().String()
+	info.Ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(realPath), "."))
+	info.Attributes = vfs.Attributes(realPath)
+	if !st.IsDir() {
+		info.Size = st.Size()
+		info.Files = 1
+		return
+	}
+	// Walk a resolved root so a symlinked folder still contributes its contents.
+	walkRoot := realPath
+	if info.IsSymlink {
+		if resolved, rerr := filepath.EvalSymlinks(realPath); rerr == nil {
+			walkRoot = resolved
+		}
+	}
+	walkErr := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if p == walkRoot {
+			return nil
+		}
+		if d.IsDir() {
+			info.Folders++
+			return nil
+		}
+		if fi, ierr := d.Info(); ierr == nil {
+			info.Files++
+			info.Size += fi.Size()
+		}
+		return nil
+	})
+	if walkErr != nil && info.Error == "" {
+		info.Error = walkErr.Error()
+	}
+}
+
+func (s *FS) fillVirtual(info *PathInfo, realPath, inner string) {
+	fsys, err := vfs.FileSystemFor(s.context(), realPath)
+	if err != nil {
+		info.Error = err.Error()
+		return
+	}
+	if inner == "" {
+		inner = "."
+	}
+	root := filepath.ToSlash(inner)
+	st, err := fs.Stat(fsys, root)
+	if err != nil {
+		info.Error = err.Error()
+		return
+	}
+	info.IsDir = st.IsDir()
+	info.ModTime = st.ModTime().UnixMilli()
+	info.Mode = st.Mode().String()
+	info.Ext = strings.ToLower(strings.TrimPrefix(path.Ext(root), "."))
+	if !st.IsDir() {
+		info.Size = st.Size()
+		info.Files = 1
+		return
+	}
+	walkErr := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if p == root {
+			return nil
+		}
+		if d.IsDir() {
+			info.Folders++
+			return nil
+		}
+		if fi, ierr := d.Info(); ierr == nil {
+			info.Files++
+			info.Size += fi.Size()
+		}
+		return nil
+	})
+	if walkErr != nil && info.Error == "" {
+		info.Error = walkErr.Error()
+	}
 }

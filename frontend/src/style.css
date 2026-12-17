@@ -1412,6 +1412,36 @@ kbd {
   font-size: 12px;
 }
 
+.props-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  font-size: 12.5px;
+}
+
+.props-key {
+  color: var(--text-dim);
+}
+
+.props-val {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.props-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  user-select: text;
+}
+
+.props-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

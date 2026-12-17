@@ -13,6 +13,7 @@ import type {
   FindStartResult,
   ListResult,
   OpResult,
+  PathInfo,
   Progress,
   RenamePair,
   RunRequest,
@@ -28,6 +29,7 @@ type AnyFn = (...args: unknown[]) => Promise<unknown>;
 interface Runtime {
   EventsOn: (name: string, cb: (...data: unknown[]) => void) => () => void;
   EventsOff: (name: string) => void;
+  ClipboardSetText?: (text: string) => Promise<void> | void;
 }
 
 declare global {
@@ -63,6 +65,7 @@ export const api = {
   contextMenu: (path: string, x: number, y: number) =>
     bindings().FS.ContextMenu(path, x, y) as Promise<string>,
   exists: (path: string) => bindings().FS.Exists(path) as Promise<boolean>,
+  stat: (path: string) => bindings().FS.Stat(path) as Promise<PathInfo>,
   findStart: (req: FindRequest) =>
     bindings().FS.FindStart(req) as Promise<FindStartResult>,
   findCancel: (searchId: string) =>
@@ -95,6 +98,26 @@ export const api = {
     bindings().Terminal.Resize(cols, rows) as Promise<boolean>,
   termStop: () => bindings().Terminal.Stop() as Promise<boolean>,
 };
+
+// copyText puts text on the system clipboard, preferring the Wails runtime and
+// falling back to the browser clipboard API.
+export async function copyText(text: string): Promise<boolean> {
+  const rt = window.runtime;
+  if (rt?.ClipboardSetText) {
+    try {
+      await rt.ClipboardSetText(text);
+      return true;
+    } catch {
+      // Fall through to the browser API.
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // onProgress subscribes to operation progress events and returns an unsubscribe fn.
 export function onProgress(cb: (p: Progress) => void): () => void {
