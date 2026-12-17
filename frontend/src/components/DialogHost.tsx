@@ -22,6 +22,7 @@ import {
   archiveFileOf,
   baseName,
   innerPathOf,
+  isEditableArchiveDir,
   isEditableArchiveVirtualPath,
   isVirtualPath,
   joinInner,
@@ -76,7 +77,7 @@ export default function DialogHost({
     const target = joinPath(dir, value);
     if (isVirtualPath(dir)) {
       // A folder inside an editable archive is created by rewriting it.
-      if (!isEditableArchiveVirtualPath(dir)) {
+      if (!isEditableArchiveDir(dir)) {
         onToast(t('toast.cannotCreateFolderInArchive'), 'error');
         return;
       }
@@ -109,7 +110,7 @@ export default function DialogHost({
     const target = joinPath(dir, value);
     if (isVirtualPath(dir)) {
       // An empty entry inside an editable archive is created via Viewer.Write.
-      if (!isEditableArchiveVirtualPath(dir)) {
+      if (!isEditableArchiveDir(dir)) {
         onToast(t('toast.cannotCreateFileInArchive'), 'error');
         return;
       }

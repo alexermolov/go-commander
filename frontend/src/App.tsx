@@ -37,6 +37,7 @@ import {
   formatSize,
   hostDirOf,
   innerPathOf,
+  isEditableArchiveDir,
   isEditableArchiveVirtualPath,
   isRemotePath,
   isVirtualPath,
@@ -636,7 +637,7 @@ export default function App() {
   const startArchiveAdd = useCallback(
     (op: 'copy' | 'move', sources: string[], destDir: string) => {
       const archive = archiveFileOf(destDir);
-      if (!archive || !isEditableArchiveVirtualPath(destDir)) {
+      if (!archive || !isEditableArchiveDir(destDir)) {
         addToast(t('toast.cannotPasteToVirtual'), 'error');
         return;
       }
@@ -681,7 +682,7 @@ export default function App() {
       if (sources.length === 0) {
         return;
       }
-      if (otherTab && isVirtualPath(otherTab.path) && isEditableArchiveVirtualPath(otherTab.path)) {
+      if (otherTab && isVirtualPath(otherTab.path) && isEditableArchiveDir(otherTab.path)) {
         // The other panel browses inside an editable archive: copy/move
         // directly into it instead of falling back to the host folder.
         startArchiveAdd(op, sources, otherTab.path);
@@ -784,7 +785,7 @@ export default function App() {
   );
 
   const startMkdir = useCallback(() => {
-    if (isVirtualPath(tab.path) && !isEditableArchiveVirtualPath(tab.path)) {
+    if (isVirtualPath(tab.path) && !isEditableArchiveDir(tab.path)) {
       addToast(t('toast.cannotCreateFolderInArchive'), 'error');
       return;
     }
@@ -792,7 +793,7 @@ export default function App() {
   }, [addToast, tab.path, t]);
 
   const startNewFile = useCallback(() => {
-    if (isVirtualPath(tab.path) && !isEditableArchiveVirtualPath(tab.path)) {
+    if (isVirtualPath(tab.path) && !isEditableArchiveDir(tab.path)) {
       addToast(t('toast.cannotCreateFileInArchive'), 'error');
       return;
     }
@@ -1178,7 +1179,7 @@ export default function App() {
 
   useGlobalKeys({
     overlayOpen: Boolean(
-      viewer || diff || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
+      viewer || diff || dialog || passwordPrompt || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
     ),
     terminalOpen: terminalOpen.left || terminalOpen.right,
     side,
@@ -1286,7 +1287,7 @@ export default function App() {
       }
 
       let op: 'copy' | 'move' = e.ctrlKey ? 'copy' : 'move';
-      if (isVirtualPath(destDir) && isEditableArchiveVirtualPath(destDir)) {
+      if (isVirtualPath(destDir) && isEditableArchiveDir(destDir)) {
         // Dropping into an editable archive adds the sources with an archive
         // edit (moves remove the originals afterwards).
         startArchiveAdd(op, sourcePaths, destDir);
@@ -1324,7 +1325,7 @@ export default function App() {
         return;
       }
       let destDir = rowPath && rowIsDir ? rowPath : t.path;
-      if (isVirtualPath(destDir) && isEditableArchiveVirtualPath(destDir)) {
+      if (isVirtualPath(destDir) && isEditableArchiveDir(destDir)) {
         // Files dropped from the OS into an editable archive are added with
         // an archive edit.
         startArchiveAdd('copy', paths, destDir);

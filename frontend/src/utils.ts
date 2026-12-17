@@ -171,7 +171,9 @@ export function isEditableArchiveName(name: string): boolean {
 // isEditableArchiveVirtualPath reports whether entries at the virtual path
 // can be edited: the host archive must be an editable format and the path
 // must not traverse into a nested archive along the way (nested archives are
-// read-only). The archive root itself ("pack.zip\\") is editable.
+// read-only). The archive root itself ("pack.zip\\") is editable, and so is
+// an entry that is itself an archive (e.g. "pack.zip\\nested.zip" — deleting
+// or renaming that entry is fine).
 export function isEditableArchiveVirtualPath(p: string): boolean {
   const archive = archiveFileOf(p);
   if (!archive || !isEditableArchiveName(baseName(archive))) {
@@ -188,6 +190,23 @@ export function isEditableArchiveVirtualPath(p: string): boolean {
     }
   }
   return true;
+}
+
+// isEditableArchiveDir reports whether new entries can be created in the
+// directory at the virtual path: like isEditableArchiveVirtualPath, but the
+// inner path must not contain an archive component at all — not even as the
+// last one (the root of a nested archive is "pack.zip\\nested.zip\\", which
+// is browsable but not editable).
+export function isEditableArchiveDir(p: string): boolean {
+  const archive = archiveFileOf(p);
+  if (!archive || !isEditableArchiveName(baseName(archive))) {
+    return false;
+  }
+  const inner = innerPathOf(p);
+  if (!inner) {
+    return true;
+  }
+  return !inner.split('/').some(isArchiveName);
 }
 
 // joinInner joins inner archive path components with the "/" separator used
