@@ -1,0 +1,60 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <!--
+    Go Commander app icon — simplified variant for small sizes (16-32 px).
+    Same composition as icon.svg, but with chunkier elements and no fine
+    details (chevron, inner bars) that would turn to anti-alias mud when
+    scaled down. Render: sh build/icon/render.sh
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#26415B"/>
+      <stop offset="1" stop-color="#0B1520"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.30" cy="0.22" r="0.75">
+      <stop offset="0" stop-color="#00ADD8" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#00ADD8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3DCAE9"/>
+      <stop offset="1" stop-color="#0090B8"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="26" stdDeviation="34" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- background -->
+  <rect x="0" y="0" width="1024" height="1024" rx="228" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="228" fill="url(#glow)"/>
+  <rect x="8" y="8" width="1008" height="1008" rx="221" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="4"/>
+
+  <!-- window card -->
+  <g filter="url(#shadow)">
+    <rect x="188" y="244" width="648" height="536" rx="56" fill="#0E1B28" fill-opacity="0.55"/>
+  </g>
+  <rect x="188" y="244" width="648" height="536" rx="56" fill="#FFFFFF" fill-opacity="0.05"/>
+  <rect x="188" y="244" width="648" height="536" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="3"/>
+
+  <!-- header + center dividers -->
+  <line x1="228" y1="356" x2="796" y2="356" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="3" stroke-linecap="round"/>
+  <line x1="512" y1="380" x2="512" y2="752" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- pane tabs: left active, right inactive (no inner bars at small sizes) -->
+  <rect x="228" y="284" width="132" height="44" rx="22" fill="url(#cyan)"/>
+  <rect x="556" y="284" width="132" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.12"/>
+
+  <!-- left pane file rows -->
+  <rect x="228" y="400" width="240" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.30"/>
+  <rect x="228" y="486" width="196" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.26"/>
+
+  <!-- selected row: fat cyan bar -->
+  <rect x="228" y="548" width="240" height="84" rx="42" fill="url(#cyan)"/>
+
+  <rect x="228" y="664" width="168" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.22"/>
+
+  <!-- right pane file rows -->
+  <rect x="556" y="400" width="224" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.28"/>
+  <rect x="556" y="486" width="176" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.24"/>
+  <rect x="556" y="568" width="208" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.24"/>
+  <rect x="556" y="664" width="144" height="34" rx="17" fill="#EAF4FA" fill-opacity="0.20"/>
+</svg>
