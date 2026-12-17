@@ -12,12 +12,21 @@ interface CopyMoveProps {
   op: 'copy' | 'move';
   sources: string[];
   initialDest: string;
+  autoStart?: boolean;
   onClose: () => void;
   onDone: () => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
-export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onToast }: CopyMoveProps) {
+export function CopyMoveDialog({
+  op,
+  sources,
+  initialDest,
+  autoStart,
+  onClose,
+  onDone,
+  onToast,
+}: CopyMoveProps) {
   const { t, tn } = useI18n();
   const [dest, setDest] = useState(initialDest);
   const [phase, setPhase] = useState<'input' | 'running'>('input');
@@ -118,6 +127,18 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
       setError(res.error ?? res.conflict ?? t('dialog.unknownError'));
     }
   };
+
+  // When opened for a direct action (clipboard paste), start immediately so the
+  // user does not have to re-confirm a destination they already chose. Conflict
+  // and error prompts are still shown live by the subscriptions above.
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    if (autoStart && !autoStartedRef.current) {
+      autoStartedRef.current = true;
+      void run('ask');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const cancel = () => {
     void api.cancel(opIdRef.current);

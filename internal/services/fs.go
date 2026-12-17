@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"go-commander/internal/fsops"
 	"go-commander/internal/vfs"
@@ -22,6 +21,9 @@ type FS struct {
 	mu       sync.Mutex
 	searches map[string]context.CancelFunc
 	watcher  *dirWatcher
+	// tempDirs tracks directories extracted from archives for OpenWith and
+	// ContextMenu so they can be removed when the app shuts down.
+	tempDirs []string
 }
 
 // startup stores the Wails context and starts the directory watcher, which
@@ -33,10 +35,18 @@ func (s *FS) startup(ctx context.Context) {
 	})
 }
 
-// close stops the directory watcher, if any.
+// close stops the directory watcher and removes archive files extracted during
+// the session, if any.
 func (s *FS) close() {
 	if s.watcher != nil {
 		s.watcher.close()
+	}
+	s.mu.Lock()
+	dirs := s.tempDirs
+	s.tempDirs = nil
+	s.mu.Unlock()
+	for _, dir := range dirs {
+		_ = os.RemoveAll(dir)
 	}
 }
 
@@ -142,8 +152,10 @@ func (s *FS) OpenWith(vpath string) string {
 }
 
 // materialize returns a real filesystem path for vpath, extracting files from
-// archives into a temporary directory when needed. The temporary copy is
-// removed after a delay so applications launched on it have time to read it.
+// archives into a temporary directory when needed. The extracted copy is kept
+// for the lifetime of the session and removed on shutdown, so an application
+// launched on it can read it for as long as Commander is running (a fixed TTL
+// could delete it out from under a long-running external app).
 func (s *FS) materialize(vpath string) (string, error) {
 	if !vfs.IsVirtual(vpath) {
 		return vpath, nil
@@ -157,6 +169,9 @@ func (s *FS) materialize(vpath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.mu.Lock()
+	s.tempDirs = append(s.tempDirs, dir)
+	s.mu.Unlock()
 	target := filepath.Join(dir, filepath.Base(info.Name()))
 	out, err := os.Create(target)
 	if err != nil {
@@ -169,13 +184,8 @@ func (s *FS) materialize(vpath string) (string, error) {
 	if err := out.Close(); err != nil {
 		return "", err
 	}
-	time.AfterFunc(tempExtractTTL, func() { os.RemoveAll(dir) })
 	return target, nil
 }
-
-// tempExtractTTL is how long an extracted archive file lives in a temporary
-// directory before being removed.
-const tempExtractTTL = 10 * time.Minute
 
 // ContextMenu opens the native system context menu for a file or folder at the
 // given client-area coordinates. Files inside archives are extracted first.

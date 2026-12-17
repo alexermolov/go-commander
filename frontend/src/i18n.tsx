@@ -218,6 +218,8 @@ const ruStrings = {
   'file.colAttrs': 'Атрибуты',
   'file.dirPlaceholder': '<ПАПКА>',
   'file.empty': 'Папка пуста',
+  'file.attrLegend':
+    'D — папка, R — только чтение, H — скрытый, S — системный, A — архив, L — ссылка, C — сжатый, E — шифрованный, O — офлайн, T — временный, I — без индекса',
 
   'finder.title': 'Поиск файлов',
   'finder.root': 'Где искать',
@@ -532,6 +534,8 @@ const enStrings: Record<MessageKey, string> = {
   'file.colAttrs': 'Attributes',
   'file.dirPlaceholder': '<DIR>',
   'file.empty': 'Folder is empty',
+  'file.attrLegend':
+    'D — directory, R — read-only, H — hidden, S — system, A — archive, L — reparse point, C — compressed, E — encrypted, O — offline, T — temporary, I — not indexed',
 
   'finder.title': 'Find files',
   'finder.root': 'Search in',

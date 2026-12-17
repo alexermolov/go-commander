@@ -384,7 +384,15 @@ export default function FileTable({
               <span className="col col-date" style={{ width: widths.date }}>
                 {row.parent ? '' : formatDate(entry!.modTime)}
               </span>
-              <span className="col col-attr" style={{ width: widths.attrs }}>
+              <span
+                className="col col-attr"
+                style={{ width: widths.attrs }}
+                title={
+                  !row.parent && entry!.real && IS_WINDOWS && entry!.attrs
+                    ? t('file.attrLegend')
+                    : undefined
+                }
+              >
                 {row.parent
                   ? ''
                   : entry!.real

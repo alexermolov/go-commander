@@ -18,7 +18,7 @@ import type { ViewerState } from '../types';
 import { baseName, joinPath } from '../utils';
 
 export type Dialog =
-  | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string }
+  | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string; autoStart?: boolean; onDone?: () => void }
   | { kind: 'extract'; sources: string[]; dest: string; folder: boolean }
   | { kind: 'archive'; sources: string[]; dest: string }
   | { kind: 'mkdir'; base: string }
@@ -104,8 +104,12 @@ export default function DialogHost({
           op={dialog.op}
           sources={dialog.sources}
           initialDest={dialog.dest}
+          autoStart={dialog.autoStart}
           onClose={onClose}
-          onDone={onRefreshBoth}
+          onDone={() => {
+            onRefreshBoth();
+            dialog.onDone?.();
+          }}
           onToast={onToast}
         />
       ) : null}

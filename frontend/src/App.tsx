@@ -779,7 +779,7 @@ export default function App() {
     addToast(t('toast.cut', { n: formatCount(paths.length) }), 'info');
   }, [selectedPaths, addToast, t]);
 
-  const clipboardPaste = useCallback(async () => {
+  const clipboardPaste = useCallback(() => {
     if (!fileClipboard || fileClipboard.paths.length === 0) {
       addToast(t('toast.clipboardEmpty'), 'info');
       return;
@@ -796,38 +796,18 @@ export default function App() {
       addToast(t('toast.moveFromArchive'), 'error');
       return;
     }
-    const opId = uid();
-    const res = await api.run({
-      opId,
+    // Route through the copy/move dialog so conflicts and locked files are
+    // resolved with proper UI instead of blocking the operation. autoStart runs
+    // it immediately, and onDone clears a cut clipboard after a successful move.
+    setDialog({
+      kind: 'copymove',
       op: fileClipboard.op,
       sources: fileClipboard.paths,
-      destDir: tab.path,
-      mode: 'ask',
+      dest: tab.path,
+      autoStart: true,
+      onDone: fileClipboard.op === 'move' ? () => setFileClipboard(null) : undefined,
     });
-    if (res.ok) {
-      const skipped = res.skipped?.length ?? 0;
-      const n = fileClipboard.paths.length;
-      if (skipped > 0) {
-        addToast(
-          t('toast.opDoneSkipped', {
-            op: t(fileClipboard.op === 'copy' ? 'op.copy.verb' : 'op.move.verb'),
-            n: formatCount(skipped),
-          }),
-          'info',
-        );
-      } else {
-        addToast(t('toast.pasted', { n: formatCount(n) }), 'info');
-      }
-      if (fileClipboard.op === 'move') {
-        setFileClipboard(null);
-      }
-      refreshBoth();
-    } else if (res.canceled) {
-      addToast(t('dialog.canceled'), 'info');
-    } else {
-      addToast(res.error ?? t('toast.clipboardPasteFailed'), 'error');
-    }
-  }, [fileClipboard, panels, side, addToast, t, refreshBoth]);
+  }, [fileClipboard, panels, side, addToast, t]);
 
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
