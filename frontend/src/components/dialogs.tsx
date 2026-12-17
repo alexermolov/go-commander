@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Copy, FileArchive, Globe, Loader2, Plug, Trash2, X } from 'lucide-react';
-import { api, copyText, onCopyConflict, onCopyError, onDeleteError, onProgress } from '../api';
-import type { CopyConflictEvent, NetLocation, PathInfo, Progress } from '../types';
+import { api, copyText } from '../api';
+import type { NetLocation, PathInfo } from '../types';
 import { useI18n } from '../i18n';
 import { handleModalKeyDown } from '../hooks/modalKeys';
 import {
@@ -22,29 +22,26 @@ interface CopyMoveProps {
   op: 'copy' | 'move';
   sources: string[];
   initialDest: string;
-  autoStart?: boolean;
+  /** Called with the op id once the operation has been queued. */
+  onEnqueued: (opId: string) => void;
   onClose: () => void;
-  onDone: () => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
+// CopyMoveDialog collects the destination, puts the operation in the queue and
+// closes. Progress, conflicts and locked files are handled by the queue panel
+// while the operation runs.
 export function CopyMoveDialog({
   op,
   sources,
   initialDest,
-  autoStart,
+  onEnqueued,
   onClose,
-  onDone,
   onToast,
 }: CopyMoveProps) {
   const { t, tn } = useI18n();
   const [dest, setDest] = useState(initialDest);
-  const [phase, setPhase] = useState<'input' | 'running'>('input');
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [conflict, setConflict] = useState<CopyConflictEvent | null>(null);
-  const [applyAll, setApplyAll] = useState(false);
   const [error, setError] = useState('');
-  const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -54,52 +51,6 @@ export function CopyMoveDialog({
     inputRef.current?.select();
   }, []);
 
-  useEffect(() => {
-    return onProgress((p) => {
-      if (p.opId === opIdRef.current) {
-        setProgress(p);
-      }
-    });
-  }, []);
-
-  // A locked file does not abort the operation; the user is asked whether to
-  // skip it while the copy/move keeps running.
-  useEffect(() => {
-    return onCopyError((e) => {
-      if (e.opId === opIdRef.current) {
-        setFailed({ path: e.path, error: e.error });
-      }
-    });
-  }, []);
-
-  // Conflicts are resolved live while the operation keeps running, so already
-  // copied files are never copied again.
-  useEffect(() => {
-    return onCopyConflict((e) => {
-      if (e.opId === opIdRef.current) {
-        setConflict(e);
-      }
-    });
-  }, []);
-
-  const decide = (choice: 'skip' | 'skipall' | 'cancel') => {
-    setFailed(null);
-    void api.resolveCopyError(opIdRef.current, choice);
-  };
-
-  const resolveConflict = (
-    action: 'overwrite' | 'skip' | 'keepnewer' | 'rename' | 'cancel',
-  ) => {
-    setConflict(null);
-    let choice: Parameters<typeof api.resolveCopyConflict>[1] = action;
-    if (applyAll) {
-      if (action === 'overwrite') choice = 'overwriteall';
-      else if (action === 'skip') choice = 'skipall';
-      else if (action === 'keepnewer') choice = 'keepnewerall';
-    }
-    void api.resolveCopyConflict(opIdRef.current, choice, '');
-  };
-
   const title = op === 'copy' ? t('op.copy.title') : t('op.move.title');
   const verb = op === 'copy' ? t('op.copy.verb') : t('op.move.verb');
 
@@ -108,53 +59,17 @@ export function CopyMoveDialog({
       setError(t('dialog.enterDest'));
       return;
     }
-    setConflict(null);
     setError('');
-    setProgress(null);
-    setPhase('running');
-    const res = await api.run({
+    await api.queueRun({
       opId: opIdRef.current,
       op,
       sources,
       destDir: dest.trim(),
       mode,
     });
-    setFailed(null);
-    if (res.ok) {
-      if (res.skipped && res.skipped.length > 0) {
-        onToast(t('toast.opDoneSkipped', { op: title, n: formatCount(res.skipped.length) }), 'info');
-      } else {
-        onToast(t('toast.opDone', { op: title }), 'info');
-      }
-      onDone();
-      onClose();
-      return;
-    }
-    setPhase('input');
-    if (res.canceled) {
-      setError(t('dialog.canceled'));
-    } else {
-      setError(res.error ?? res.conflict ?? t('dialog.unknownError'));
-    }
+    onEnqueued(opIdRef.current);
+    onClose();
   };
-
-  // When opened for a direct action (clipboard paste), start immediately so the
-  // user does not have to re-confirm a destination they already chose. Conflict
-  // and error prompts are still shown live by the subscriptions above.
-  const autoStartedRef = useRef(false);
-  useEffect(() => {
-    if (autoStart && !autoStartedRef.current) {
-      autoStartedRef.current = true;
-      void run('ask');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const cancel = () => {
-    void api.cancel(opIdRef.current);
-  };
-
-  const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
 
   return (
     <div className="modal-backdrop">
@@ -197,115 +112,15 @@ export function CopyMoveDialog({
             />
           </label>
 
-          {phase === 'running' ? (
-            <div className="progress-box">
-              <div className="progress-line">
-                <Loader2 size={14} className="spin" />
-                <span>{t('dialog.running')}</span>
-              </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>
-                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
-                </span>
-                <span>
-                  {progress
-                    ? t('dialog.filesProgress', {
-                        done: formatCount(progress.files),
-                        total: formatCount(progress.totalFiles),
-                      })
-                    : ''}
-                </span>
-              </div>
-              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
-              {failed ? (
-                <div className="conflict-box">
-                  <AlertTriangle size={16} className="conflict-icon" />
-                  <div>
-                    <div>{t('dialog.copySkipPrompt')}</div>
-                    <div className="conflict-path">{failed.path}</div>
-                    <div className="conflict-path dim">{failed.error}</div>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {conflict ? (
-            <div className="conflict-box">
-              <AlertTriangle size={16} className="conflict-icon" />
-              <div>
-                <div>{t('dialog.fileExists')}</div>
-                <div className="conflict-path">{conflict.path}</div>
-                <div className="conflict-path dim">
-                  {t('dialog.conflictSource')}: {formatSize(conflict.sourceSize)}
-                  {conflict.sourceModTime ? ` · ${formatDate(conflict.sourceModTime)}` : ''}
-                </div>
-                <div className="conflict-path dim">
-                  {t('dialog.conflictDest')}: {formatSize(conflict.destSize)}
-                  {conflict.destModTime ? ` · ${formatDate(conflict.destModTime)}` : ''}
-                </div>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={applyAll}
-                    onChange={(e) => setApplyAll(e.target.checked)}
-                  />
-                  <span>{t('dialog.applyAll')}</span>
-                </label>
-              </div>
-            </div>
-          ) : null}
-
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {failed ? (
-            <>
-              <button className="btn btn-primary" onClick={() => decide('skip')}>
-                {t('dialog.skip')}
-              </button>
-              <button className="btn" onClick={() => decide('skipall')}>
-                {t('dialog.skipAll')}
-              </button>
-              <button className="btn" onClick={() => decide('cancel')}>
-                {t('common.cancel')}
-              </button>
-            </>
-          ) : conflict ? (
-            <>
-              <button className="btn btn-primary" onClick={() => resolveConflict('overwrite')}>
-                {t('dialog.overwrite')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('keepnewer')}>
-                {t('dialog.keepNewer')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('rename')}>
-                {t('dialog.rename')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('skip')}>
-                {t('dialog.skip')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('cancel')}>
-                {t('common.cancel')}
-              </button>
-            </>
-          ) : phase === 'running' ? (
-            <button className="btn" onClick={cancel}>
-              {t('common.cancel')}
-            </button>
-          ) : (
-            <>
-              <button className="btn btn-primary" onClick={() => void run('ask')}>
-                {verb}
-              </button>
-              <button className="btn" onClick={onClose}>
-                {t('common.cancel')}
-              </button>
-            </>
-          )}
+          <button className="btn btn-primary" onClick={() => void run('ask')}>
+            {verb}
+          </button>
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
         </footer>
       </div>
     </div>
@@ -320,26 +135,25 @@ interface ExtractProps {
   sources: string[];
   initialDest: string;
   initialFolder: boolean;
+  /** Called with the op id once the operation has been queued. */
+  onEnqueued: (opId: string) => void;
   onClose: () => void;
-  onDone: () => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
+// ExtractDialog collects the destination, queues the extraction and closes;
+// progress and conflicts are handled by the queue panel.
 export function ExtractDialog({
   sources,
   initialDest,
   initialFolder,
+  onEnqueued,
   onClose,
-  onDone,
   onToast,
 }: ExtractProps) {
   const { t, tn } = useI18n();
   const [dest, setDest] = useState(initialDest);
   const [folder, setFolder] = useState(initialFolder);
-  const [phase, setPhase] = useState<'input' | 'running'>('input');
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [conflict, setConflict] = useState<CopyConflictEvent | null>(null);
-  const [applyAll, setApplyAll] = useState(false);
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
@@ -350,84 +164,32 @@ export function ExtractDialog({
     inputRef.current?.select();
   }, []);
 
-  useEffect(() => {
-    return onProgress((p) => {
-      if (p.opId === opIdRef.current) {
-        setProgress(p);
-      }
-    });
-  }, []);
-
   const title = t('op.extract.title');
   const verb = t('op.extract.verb');
-
-  // Conflicts are resolved live while the extraction keeps running.
-  useEffect(() => {
-    return onCopyConflict((e) => {
-      if (e.opId === opIdRef.current) {
-        setConflict(e);
-      }
-    });
-  }, []);
-
-  const resolveConflict = (
-    action: 'overwrite' | 'skip' | 'keepnewer' | 'rename' | 'cancel',
-  ) => {
-    setConflict(null);
-    let choice: Parameters<typeof api.resolveCopyConflict>[1] = action;
-    if (applyAll) {
-      if (action === 'overwrite') choice = 'overwriteall';
-      else if (action === 'skip') choice = 'skipall';
-      else if (action === 'keepnewer') choice = 'keepnewerall';
-    }
-    void api.resolveCopyConflict(opIdRef.current, choice, '');
-  };
 
   const run = async (mode: 'ask' | 'overwrite' | 'skip') => {
     if (!dest.trim()) {
       setError(t('dialog.enterDest'));
       return;
     }
-    setConflict(null);
     setError('');
-    setProgress(null);
-    setPhase('running');
-    const res = await api.extract({
+    await api.queueExtract({
       opId: opIdRef.current,
       sources,
       destDir: dest.trim(),
       mode,
       folder,
     });
-    if (res.ok) {
-      onToast(t('toast.opDone', { op: title }), 'info');
-      onDone();
-      onClose();
-      return;
-    }
-    setPhase('input');
-    if (res.canceled) {
-      setError(t('dialog.canceled'));
-    } else {
-      setError(res.error ?? res.conflict ?? t('dialog.unknownError'));
-    }
+    onEnqueued(opIdRef.current);
+    onClose();
   };
-
-  const cancel = () => {
-    void api.cancel(opIdRef.current);
-  };
-
-  const pct =
-    progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
 
   return (
     <div className="modal-backdrop">
       <div
         ref={modalRef}
         className="modal"
-        onKeyDown={(e) =>
-          handleModalKeyDown(e, modalRef.current, { onClose, canClose: phase !== 'running' })
-        }
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
       >
         <header className="modal-header">
           <span>{title}</span>
@@ -454,7 +216,7 @@ export function ExtractDialog({
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void run('ask');
-                } else if (e.key === 'Escape' && phase !== 'running') {
+                } else if (e.key === 'Escape') {
                   e.stopPropagation();
                   onClose();
                 }
@@ -472,93 +234,15 @@ export function ExtractDialog({
             <span>{t('dialog.extractFolder')}</span>
           </label>
 
-          {phase === 'running' ? (
-            <div className="progress-box">
-              <div className="progress-line">
-                <Loader2 size={14} className="spin" />
-                <span>{t('dialog.running')}</span>
-              </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>
-                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
-                </span>
-                <span>
-                  {progress
-                    ? t('dialog.filesProgress', {
-                        done: formatCount(progress.files),
-                        total: formatCount(progress.totalFiles),
-                      })
-                    : ''}
-                </span>
-              </div>
-              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
-            </div>
-          ) : null}
-
-          {conflict ? (
-            <div className="conflict-box">
-              <AlertTriangle size={16} className="conflict-icon" />
-              <div>
-                <div>{t('dialog.fileExists')}</div>
-                <div className="conflict-path">{conflict.path}</div>
-                <div className="conflict-path dim">
-                  {t('dialog.conflictSource')}: {formatSize(conflict.sourceSize)}
-                  {conflict.sourceModTime ? ` · ${formatDate(conflict.sourceModTime)}` : ''}
-                </div>
-                <div className="conflict-path dim">
-                  {t('dialog.conflictDest')}: {formatSize(conflict.destSize)}
-                  {conflict.destModTime ? ` · ${formatDate(conflict.destModTime)}` : ''}
-                </div>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={applyAll}
-                    onChange={(e) => setApplyAll(e.target.checked)}
-                  />
-                  <span>{t('dialog.applyAll')}</span>
-                </label>
-              </div>
-            </div>
-          ) : null}
-
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {conflict ? (
-            <>
-              <button className="btn btn-primary" onClick={() => resolveConflict('overwrite')}>
-                {t('dialog.overwrite')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('keepnewer')}>
-                {t('dialog.keepNewer')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('rename')}>
-                {t('dialog.rename')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('skip')}>
-                {t('dialog.skip')}
-              </button>
-              <button className="btn" onClick={() => resolveConflict('cancel')}>
-                {t('common.cancel')}
-              </button>
-            </>
-          ) : phase === 'running' ? (
-            <button className="btn" onClick={cancel}>
-              {t('common.cancel')}
-            </button>
-          ) : (
-            <>
-              <button className="btn btn-primary" onClick={() => void run('ask')}>
-                {verb}
-              </button>
-              <button className="btn" onClick={onClose}>
-                {t('common.cancel')}
-              </button>
-            </>
-          )}
+          <button className="btn btn-primary" onClick={() => void run('ask')}>
+            {verb}
+          </button>
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
         </footer>
       </div>
     </div>
@@ -568,16 +252,18 @@ export function ExtractDialog({
 interface ArchiveProps {
   sources: string[];
   initialPath: string;
+  /** Called with the op id once the operation has been queued. */
+  onEnqueued: (opId: string) => void;
   onClose: () => void;
-  onDone: () => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
-export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }: ArchiveProps) {
+// ArchiveDialog collects the archive path, queues the packing and closes. An
+// existing archive is detected before queueing so the overwrite decision stays
+// here; other progress is handled by the queue panel.
+export function ArchiveDialog({ sources, initialPath, onEnqueued, onClose, onToast }: ArchiveProps) {
   const { t, tn } = useI18n();
   const [dest, setDest] = useState(initialPath);
-  const [phase, setPhase] = useState<'input' | 'running'>('input');
-  const [progress, setProgress] = useState<Progress | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
@@ -589,53 +275,26 @@ export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }
     inputRef.current?.select();
   }, []);
 
-  useEffect(() => {
-    return onProgress((p) => {
-      if (p.opId === opIdRef.current) {
-        setProgress(p);
-      }
-    });
-  }, []);
-
   const run = async (mode: 'ask' | 'overwrite') => {
     if (!dest.trim()) {
       setError(t('dialog.enterArchiveName'));
       return;
     }
-    setConflict(null);
     setError('');
-    setProgress(null);
-    setPhase('running');
-    const res = await api.archive({
+    if (mode === 'ask' && (await api.exists(dest.trim()))) {
+      setConflict(dest.trim());
+      return;
+    }
+    setConflict(null);
+    await api.queueArchive({
       opId: opIdRef.current,
       sources,
       destPath: dest.trim(),
       mode,
     });
-    if (res.ok) {
-      onToast(t('toast.opDone', { op: t('op.archive.title') }), 'info');
-      onDone();
-      onClose();
-      return;
-    }
-    if (res.conflict) {
-      setConflict(res.conflict);
-      setPhase('input');
-      return;
-    }
-    setPhase('input');
-    if (res.canceled) {
-      setError(t('dialog.canceled'));
-    } else {
-      setError(res.error ?? t('dialog.unknownError'));
-    }
+    onEnqueued(opIdRef.current);
+    onClose();
   };
-
-  const cancel = () => {
-    void api.cancel(opIdRef.current);
-  };
-
-  const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
 
   return (
     <div className="modal-backdrop">
@@ -665,7 +324,10 @@ export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }
             <input
               ref={inputRef}
               value={dest}
-              onChange={(e) => setDest(e.target.value)}
+              onChange={(e) => {
+                setDest(e.target.value);
+                setConflict(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
@@ -689,55 +351,21 @@ export function ArchiveDialog({ sources, initialPath, onClose, onDone, onToast }
             </div>
           ) : null}
 
-          {phase === 'running' ? (
-            <div className="progress-box">
-              <div className="progress-line">
-                <Loader2 size={14} className="spin" />
-                <span>{t('dialog.running')}</span>
-              </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>
-                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
-                </span>
-                <span>
-                  {progress
-                    ? t('dialog.filesProgress', {
-                        done: formatCount(progress.files),
-                        total: formatCount(progress.totalFiles),
-                      })
-                    : ''}
-                </span>
-              </div>
-              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
-            </div>
-          ) : null}
-
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {phase === 'running' ? (
-            <button className="btn" onClick={cancel}>
-              {t('common.cancel')}
+          {conflict ? (
+            <button className="btn btn-danger" onClick={() => void run('overwrite')}>
+              {t('dialog.overwriteAll')}
             </button>
           ) : (
-            <>
-              {conflict ? (
-                <button className="btn btn-danger" onClick={() => void run('overwrite')}>
-                  {t('dialog.overwriteAll')}
-                </button>
-              ) : (
-                <button className="btn btn-primary" onClick={() => void run('ask')}>
-                  {t('op.archive.verb')}
-                </button>
-              )}
-              <button className="btn" onClick={onClose}>
-                {t('common.cancel')}
-              </button>
-            </>
+            <button className="btn btn-primary" onClick={() => void run('ask')}>
+              {t('op.archive.verb')}
+            </button>
           )}
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
         </footer>
       </div>
     </div>
@@ -977,18 +605,17 @@ export function SaveAsDialog({ title, label, defaultPath, onSave, onClose }: Sav
 interface DeleteProps {
   targets: string[];
   names: string[];
+  /** Called with the op id once the operation has been queued. */
+  onEnqueued: (opId: string) => void;
   onClose: () => void;
-  onDone: () => void;
-  onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
-export function DeleteDialog({ targets, names, onClose, onDone, onToast }: DeleteProps) {
+// DeleteDialog confirms the deletion, queues it and closes. Progress and
+// errors are reported by the queue panel.
+export function DeleteDialog({ targets, names, onEnqueued, onClose }: DeleteProps) {
   const { t } = useI18n();
   const [recycle, setRecycle] = useState(true);
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState('');
-  const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
   const confirmRef = useRef<HTMLButtonElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -999,172 +626,60 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
     confirmRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    return onProgress((p) => {
-      if (p.opId === opIdRef.current) {
-        setProgress(p);
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    return onDeleteError((e) => {
-      if (e.opId === opIdRef.current) {
-        setFailed({ path: e.path, error: e.error });
-      }
-    });
-  }, []);
-
-  const decide = async (choice: 'skip' | 'skipall' | 'cancel') => {
-    setFailed(null);
-    await api.resolveDeleteError(opIdRef.current, choice);
-  };
-
   const doDelete = async (useRecycle: boolean) => {
-    setRunning(true);
     setError('');
-    setFailed(null);
-    setProgress(null);
-    const res = await api.deletePaths({ opId: opIdRef.current, paths: targets, recycle: useRecycle });
-    setRunning(false);
-    setFailed(null);
-    // Always resync the panels: a failed delete may still have removed
-    // some items (e.g. a locked file stops the operation midway), so the
-    // listing must reflect what actually remains.
-    onDone();
-    if (res.ok) {
-      if (res.skipped && res.skipped.length > 0) {
-        onToast(t('toast.deletedSkipped', { n: formatCount(res.skipped.length) }), 'info');
-      } else {
-        onToast(t('toast.deleted'), 'info');
-      }
-      onClose();
-      return;
-    }
-    if (useRecycle && res.error) {
-      setRecycle(false);
-      setError(t('dialog.recycleUnavailable', { error: res.error }));
-      return;
-    }
-    setError(res.error ?? t('dialog.deleteFailed'));
+    await api.queueDelete({ opId: opIdRef.current, paths: targets, recycle: useRecycle });
+    onEnqueued(opIdRef.current);
+    // Always resync the panels when the operation finishes: a failed delete
+    // may still have removed some items, so the listing must reflect what
+    // actually remains. The queue completion handler refreshes both panels.
+    onClose();
   };
-
-  const pct = (() => {
-    if (!progress) {
-      return 0;
-    }
-    if (progress.total > 0) {
-      return Math.min(100, (progress.done / progress.total) * 100);
-    }
-    if (progress.totalFiles > 0) {
-      return Math.min(100, (progress.files / progress.totalFiles) * 100);
-    }
-    return 0;
-  })();
 
   return (
     <div className="modal-backdrop">
       <div
         ref={modalRef}
         className="modal"
-        onKeyDown={(e) =>
-          handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })
-        }
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
       >
         <header className="modal-header">
           <span>{t('dialog.delete.title')}</span>
-          <button className="icon-btn" onClick={onClose} disabled={running} title={t('common.close')}>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
             <X size={15} />
           </button>
         </header>
         <div className="modal-body">
-          {running ? (
-            <div className="progress-box">
-              <div className="progress-line">
-                <Loader2 size={14} className="spin" />
-                <span>{t('dialog.deleting')}</span>
+          <div className="delete-list">
+            {names.slice(0, 8).map((n) => (
+              <div key={n} className="delete-item">
+                {n}
               </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>
-                  {progress
-                    ? t('dialog.filesProgress', {
-                        done: formatCount(progress.files),
-                        total: formatCount(progress.totalFiles),
-                      })
-                    : '…'}
-                </span>
-                <span>{progress?.total ? formatSize(progress.done) + ' / ' + formatSize(progress.total) : ''}</span>
-              </div>
-              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
-              {failed ? (
-                <div className="conflict-box">
-                  <AlertTriangle size={16} className="conflict-icon" />
-                  <div>
-                    <div>{t('dialog.deleteSkipPrompt')}</div>
-                    <div className="conflict-path">{failed.path}</div>
-                    <div className="conflict-path dim">{failed.error}</div>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <>
-              <div className="delete-list">
-                {names.slice(0, 8).map((n) => (
-                  <div key={n} className="delete-item">
-                    {n}
-                  </div>
-                ))}
-                {names.length > 8 ? <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div> : null}
-              </div>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={recycle}
-                  onChange={(e) => setRecycle(e.target.checked)}
-                />
-                <span>{t('dialog.toRecycle')}</span>
-              </label>
-              {!recycle ? <div className="danger-hint">{t('dialog.permanentHint')}</div> : null}
-            </>
-          )}
+            ))}
+            {names.length > 8 ? <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div> : null}
+          </div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={recycle}
+              onChange={(e) => setRecycle(e.target.checked)}
+            />
+            <span>{t('dialog.toRecycle')}</span>
+          </label>
+          {!recycle ? <div className="danger-hint">{t('dialog.permanentHint')}</div> : null}
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {failed ? (
-            <>
-              <button className="btn btn-primary" onClick={() => void decide('skip')}>
-                {t('dialog.skip')}
-              </button>
-              <button className="btn" onClick={() => void decide('skipall')}>
-                {t('dialog.skipAll')}
-              </button>
-              <button className="btn" onClick={() => void decide('cancel')}>
-                {t('common.cancel')}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                ref={confirmRef}
-                className="btn btn-danger"
-                disabled={running}
-                onClick={() => void doDelete(recycle)}
-              >
-                {running
-                  ? t('dialog.deleting')
-                  : recycle
-                    ? t('dialog.deleteToRecycle')
-                    : t('dialog.deletePermanently')}
-              </button>
-              <button className="btn" onClick={onClose} disabled={running}>
-                {t('common.cancel')}
-              </button>
-            </>
-          )}
+          <button
+            ref={confirmRef}
+            className="btn btn-danger"
+            onClick={() => void doDelete(recycle)}
+          >
+            {recycle ? t('dialog.deleteToRecycle') : t('dialog.deletePermanently')}
+          </button>
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
         </footer>
       </div>
     </div>
@@ -1178,18 +693,16 @@ interface ArchiveDeleteProps {
   archive: string;
   /** Full virtual paths of the entries to delete. */
   targets: string[];
+  /** Called with the op id once the operation has been queued. */
+  onEnqueued: (opId: string) => void;
   onClose: () => void;
-  onDone: () => void;
-  onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
-// ArchiveDeleteDialog removes entries from an editable archive. The whole
-// archive is rewritten; 7z/rar hosts are rejected by the backend as read-only.
-export function ArchiveDeleteDialog({ archive, targets, onClose, onDone, onToast }: ArchiveDeleteProps) {
+// ArchiveDeleteDialog confirms the removal, queues the rewrite and closes.
+// The whole archive is rewritten; 7z/rar hosts are rejected by the backend as
+// read-only. Progress is reported by the queue panel.
+export function ArchiveDeleteDialog({ archive, targets, onEnqueued, onClose }: ArchiveDeleteProps) {
   const { t } = useI18n();
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const confirmRef = useRef<HTMLButtonElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -1198,19 +711,8 @@ export function ArchiveDeleteDialog({ archive, targets, onClose, onDone, onToast
     confirmRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    return onProgress((p) => {
-      if (p.opId === opIdRef.current) {
-        setProgress(p);
-      }
-    });
-  }, []);
-
   const doDelete = async () => {
-    setRunning(true);
-    setError('');
-    setProgress(null);
-    const res = await api.archiveEdit({
+    await api.queueArchiveEdit({
       opId: opIdRef.current,
       archive,
       deletes: targets.map(innerPathOf),
@@ -1219,30 +721,9 @@ export function ArchiveDeleteDialog({ archive, targets, onClose, onDone, onToast
       adds: [],
       mode: 'ask',
     });
-    setRunning(false);
-    // Always resync the panels: the archive may have been rewritten before
-    // an error aborted the operation.
-    onDone();
-    if (res.ok) {
-      onToast(t('toast.opDone', { op: t('op.archiveEdit.title') }), 'info');
-      onClose();
-      return;
-    }
-    setError(res.error ?? t('dialog.deleteFailed'));
+    onEnqueued(opIdRef.current);
+    onClose();
   };
-
-  const pct = (() => {
-    if (!progress) {
-      return 0;
-    }
-    if (progress.total > 0) {
-      return Math.min(100, (progress.done / progress.total) * 100);
-    }
-    if (progress.totalFiles > 0) {
-      return Math.min(100, (progress.files / progress.totalFiles) * 100);
-    }
-    return 0;
-  })();
 
   const names = targets.map((p) => baseName(p));
 
@@ -1251,66 +732,36 @@ export function ArchiveDeleteDialog({ archive, targets, onClose, onDone, onToast
       <div
         ref={modalRef}
         className="modal"
-        onKeyDown={(e) =>
-          handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })
-        }
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
       >
         <header className="modal-header">
           <span>{t('dialog.archiveDelete.title')}</span>
-          <button className="icon-btn" onClick={onClose} disabled={running} title={t('common.close')}>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
             <X size={15} />
           </button>
         </header>
         <div className="modal-body">
-          {running ? (
-            <div className="progress-box">
-              <div className="progress-line">
-                <Loader2 size={14} className="spin" />
-                <span>{t('dialog.deleting')}</span>
+          <div className="delete-list">
+            {names.slice(0, 8).map((n) => (
+              <div key={n} className="delete-item">
+                {n}
               </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>
-                  {progress
-                    ? t('dialog.filesProgress', {
-                        done: formatCount(progress.files),
-                        total: formatCount(progress.totalFiles),
-                      })
-                    : '…'}
-                </span>
-                <span>{progress?.total ? formatSize(progress.done) + ' / ' + formatSize(progress.total) : ''}</span>
-              </div>
-              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
-            </div>
-          ) : (
-            <>
-              <div className="delete-list">
-                {names.slice(0, 8).map((n) => (
-                  <div key={n} className="delete-item">
-                    {n}
-                  </div>
-                ))}
-                {names.length > 8 ? (
-                  <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div>
-                ) : null}
-              </div>
-              <div className="danger-hint">{t('dialog.archiveDelete.hint', { name: baseName(archive) })}</div>
-            </>
-          )}
-          {error ? <div className="modal-error">{error}</div> : null}
+            ))}
+            {names.length > 8 ? (
+              <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div>
+            ) : null}
+          </div>
+          <div className="danger-hint">{t('dialog.archiveDelete.hint', { name: baseName(archive) })}</div>
         </div>
         <footer className="modal-footer">
           <button
             ref={confirmRef}
             className="btn btn-danger"
-            disabled={running}
             onClick={() => void doDelete()}
           >
-            {running ? t('dialog.deleting') : t('dialog.archiveDelete.confirm')}
+            {t('dialog.archiveDelete.confirm')}
           </button>
-          <button className="btn" onClick={onClose} disabled={running}>
+          <button className="btn" onClick={onClose}>
             {t('common.cancel')}
           </button>
         </footer>
@@ -1329,85 +780,40 @@ interface ArchiveAddProps {
   destDir: string;
   /** Full (possibly virtual) paths of the sources, for display and planning. */
   sources: string[];
-  /** Cleanup after a successful move: removes the originals. */
-  afterMove?: () => Promise<void>;
+  /** Called with the op id once the operation has been queued. */
+  onEnqueued: (opId: string) => void;
   onClose: () => void;
-  onDone: () => void;
-  onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
-// ArchiveAddDialog copies (or moves, with afterMove cleanup) sources into a
-// directory inside an editable archive. Conflicts on existing entries are
-// resolved like archive creation: overwrite, skip or cancel.
+// ArchiveAddDialog shows the destination inside the archive, queues the
+// operation and closes. Conflicts with existing entries, progress and the
+// move-cleanup (afterMove) are handled by the queue completion path in App.
 export function ArchiveAddDialog({
   op,
   archive,
   destDir,
   sources,
-  afterMove,
+  onEnqueued,
   onClose,
-  onDone,
-  onToast,
 }: ArchiveAddProps) {
   const { t, tn } = useI18n();
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
-  const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const modalRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    return onProgress((p) => {
-      if (p.opId === opIdRef.current) {
-        setProgress(p);
-      }
-    });
-  }, []);
-
-  const run = async (mode: 'ask' | 'overwrite' | 'skip') => {
-    setRunning(true);
-    setError('');
-    setConflict(null);
-    setProgress(null);
-    const res = await api.archiveEdit({
+  const run = async () => {
+    await api.queueArchiveEdit({
       opId: opIdRef.current,
       archive,
       deletes: [],
       renames: [],
       newDirs: [],
       adds: sources.map((source) => ({ source, destDir })),
-      mode,
+      mode: 'ask',
     });
-    setRunning(false);
-    if (res.ok) {
-      if (op === 'move' && afterMove) {
-        await afterMove();
-      }
-      onToast(
-        t('toast.opDone', { op: op === 'move' ? t('op.move.title') : t('op.copy.title') }),
-        'info',
-      );
-      onDone();
-      onClose();
-      return;
-    }
-    if (res.conflict) {
-      setConflict(res.conflict);
-      return;
-    }
-    if (res.canceled) {
-      setError(t('dialog.canceled'));
-    } else {
-      setError(res.error ?? t('dialog.unknownError'));
-    }
+    onEnqueued(opIdRef.current);
+    onClose();
   };
 
-  const cancel = () => {
-    void api.cancel(opIdRef.current);
-  };
-
-  const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
   const title = op === 'copy' ? t('op.copy.title') : t('op.move.title');
   const verb = op === 'copy' ? t('op.copy.verb') : t('op.move.verb');
 
@@ -1416,11 +822,11 @@ export function ArchiveAddDialog({
       <div
         ref={modalRef}
         className="modal"
-        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })}
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose })}
       >
         <header className="modal-header">
           <span>{title}</span>
-          <button className="icon-btn" onClick={onClose} disabled={running} title={t('common.close')}>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
             <X size={15} />
           </button>
         </header>
@@ -1442,71 +848,14 @@ export function ArchiveAddDialog({
               spellCheck={false}
             />
           </label>
-
-          {conflict ? (
-            <div className="conflict-box">
-              <AlertTriangle size={16} className="conflict-icon" />
-              <div>
-                <div>{t('dialog.fileExists')}</div>
-                <div className="conflict-path">{conflict}</div>
-              </div>
-            </div>
-          ) : null}
-
-          {running ? (
-            <div className="progress-box">
-              <div className="progress-line">
-                <Loader2 size={14} className="spin" />
-                <span>{t('dialog.running')}</span>
-              </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>
-                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
-                </span>
-                <span>
-                  {progress
-                    ? t('dialog.filesProgress', {
-                        done: formatCount(progress.files),
-                        total: formatCount(progress.totalFiles),
-                      })
-                    : ''}
-                </span>
-              </div>
-              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
-            </div>
-          ) : null}
-
-          {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {running ? (
-            <button className="btn" onClick={cancel}>
-              {t('common.cancel')}
-            </button>
-          ) : (
-            <>
-              {conflict ? (
-                <button className="btn btn-primary" onClick={() => void run('overwrite')}>
-                  {t('dialog.overwrite')}
-                </button>
-              ) : (
-                <button className="btn btn-primary" onClick={() => void run('ask')}>
-                  {verb}
-                </button>
-              )}
-              {conflict ? (
-                <button className="btn" onClick={() => void run('skip')}>
-                  {t('dialog.skip')}
-                </button>
-              ) : null}
-              <button className="btn" onClick={onClose}>
-                {t('common.cancel')}
-              </button>
-            </>
-          )}
+          <button className="btn btn-primary" onClick={() => void run()}>
+            {verb}
+          </button>
+          <button className="btn" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
         </footer>
       </div>
     </div>

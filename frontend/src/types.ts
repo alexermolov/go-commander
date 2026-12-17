@@ -62,7 +62,21 @@ export interface Progress {
   file: string;
   finished: boolean;
   canceled: boolean;
+  paused: boolean;
   error?: string;
+}
+
+// One entry of the operation-queue snapshot (api.onQueue). Finished entries
+// carry their result and stay listed until dismissed.
+export interface QueuedOp {
+  opId: string;
+  kind: 'copy' | 'move' | 'delete' | 'extract' | 'archive' | 'archiveEdit';
+  state: 'queued' | 'running' | 'done' | 'error' | 'canceled' | 'conflict';
+  source?: string;
+  dest?: string;
+  count: number;
+  added: number;
+  result?: OpResult;
 }
 
 export interface OpResult {

@@ -3,34 +3,35 @@
 
 import type {
   AppConfig,
-	  ArchiveRequest,
-	  ArchiveEditRequest,
-	  CopyConflictEvent,
-	  CopyErrorEvent,
-	  DeleteErrorEvent,
-	  DeleteRequest,
-	  Drive,
-	  DuplicateGroup,
-	  ExtractRequest,
-	  FindBatch,
-	  FindDone,
-	  FindRequest,
-	  FindStartResult,
-	  HashResult,
-	  ListResult,
-	  OpResult,
-	  PathInfo,
-	  NetLocation,
-	  PasswordPromptEvent,
-	  Progress,
-  RenamePair,
-  RunRequest,
-  SizeInfo,
-  SplitInfo,
-  TerminalExitEvent,
-  TerminalOutput,
-  TerminalStartResult,
-  TextResult,
+		ArchiveRequest,
+		ArchiveEditRequest,
+		CopyConflictEvent,
+		CopyErrorEvent,
+		DeleteErrorEvent,
+		DeleteRequest,
+		Drive,
+		DuplicateGroup,
+		ExtractRequest,
+		FindBatch,
+		FindDone,
+		FindRequest,
+		FindStartResult,
+		HashResult,
+		ListResult,
+		OpResult,
+		PathInfo,
+		NetLocation,
+		PasswordPromptEvent,
+		Progress,
+		QueuedOp,
+		RenamePair,
+		RunRequest,
+		SizeInfo,
+		SplitInfo,
+		TerminalExitEvent,
+		TerminalOutput,
+		TerminalStartResult,
+		TextResult,
 } from './types';
 
 type AnyFn = (...args: unknown[]) => Promise<unknown>;
@@ -95,6 +96,21 @@ export const api = {
 
   run: (req: RunRequest) => bindings().Ops.Run(req) as Promise<OpResult>,
   cancel: (opId: string) => bindings().Ops.Cancel(opId) as Promise<boolean>,
+  // The operation queue: long operations run one at a time and report their
+  // state through "op:queue" snapshots (see onQueue).
+  queueRun: (req: RunRequest) => bindings().Ops.QueueRun(req) as Promise<QueuedOp[]>,
+  queueDelete: (req: DeleteRequest) => bindings().Ops.QueueDelete(req) as Promise<QueuedOp[]>,
+  queueExtract: (req: ExtractRequest) => bindings().Ops.QueueExtract(req) as Promise<QueuedOp[]>,
+  queueArchive: (req: ArchiveRequest) => bindings().Ops.QueueArchive(req) as Promise<QueuedOp[]>,
+  queueArchiveEdit: (req: ArchiveEditRequest) =>
+    bindings().Ops.QueueArchiveEdit(req) as Promise<QueuedOp[]>,
+  queueState: () => bindings().Ops.QueueState() as Promise<QueuedOp[]>,
+  pauseOp: (opId: string) => bindings().Ops.PauseOp(opId) as Promise<boolean>,
+  resumeOp: (opId: string) => bindings().Ops.ResumeOp(opId) as Promise<boolean>,
+  cancelOp: (opId: string) => bindings().Ops.CancelOp(opId) as Promise<boolean>,
+  retryOp: (opId: string, mode: string) => bindings().Ops.RetryOp(opId, mode) as Promise<boolean>,
+  removeOp: (opId: string) => bindings().Ops.RemoveOp(opId) as Promise<boolean>,
+  clearFinishedOps: () => bindings().Ops.ClearFinished() as Promise<boolean>,
   deletePaths: (req: DeleteRequest) => bindings().Ops.Delete(req) as Promise<OpResult>,
   resolveDeleteError: (opId: string, choice: 'skip' | 'skipall' | 'cancel') =>
     bindings().Ops.ResolveDeleteError(opId, choice) as Promise<boolean>,
@@ -170,6 +186,17 @@ export function onProgress(cb: (p: Progress) => void): () => void {
   }
   return rt.EventsOn('op:progress', (...args: unknown[]) => {
     cb(args[0] as Progress);
+  });
+}
+
+// onQueue subscribes to operation-queue snapshots and returns an unsubscribe fn.
+export function onQueue(cb: (ops: QueuedOp[]) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('op:queue', (...args: unknown[]) => {
+    cb(args[0] as QueuedOp[]);
   });
 }
 

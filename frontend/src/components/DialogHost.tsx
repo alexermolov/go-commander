@@ -17,7 +17,7 @@ import {
 import type { BulkRenameEntry } from './dialogs';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { NetLocation, ViewerState } from '../types';
+import type { NetLocation, OpResult, ViewerState } from '../types';
 import {
   archiveFileOf,
   baseName,
@@ -31,7 +31,7 @@ import {
 } from '../utils';
 
 export type Dialog =
-  | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string; autoStart?: boolean; onDone?: () => void }
+  | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string }
   | { kind: 'extract'; sources: string[]; dest: string; folder: boolean }
   | { kind: 'archive'; sources: string[]; dest: string }
   | { kind: 'archiveadd'; op: 'copy' | 'move'; archive: string; destDir: string; sources: string[]; afterMove?: () => Promise<void> }
@@ -53,6 +53,8 @@ interface DialogHostProps {
   onClose: () => void;
   onRefresh: () => void;
   onRefreshBoth: () => void;
+  /** Registers a queued op id, optionally with a completion callback. */
+  onOpEnqueued: (opId: string, after?: (res: OpResult) => void) => void;
   onOpenViewer: (state: ViewerState) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
   onSetNewItemHours: (hours: number) => void;
@@ -66,6 +68,7 @@ export default function DialogHost({
   onClose,
   onRefresh,
   onRefreshBoth,
+  onOpEnqueued,
   onOpenViewer,
   onToast,
   onSetNewItemHours,
@@ -190,12 +193,8 @@ export default function DialogHost({
           op={dialog.op}
           sources={dialog.sources}
           initialDest={dialog.dest}
-          autoStart={dialog.autoStart}
+          onEnqueued={onOpEnqueued}
           onClose={onClose}
-          onDone={() => {
-            onRefreshBoth();
-            dialog.onDone?.();
-          }}
           onToast={onToast}
         />
       ) : null}
@@ -205,8 +204,8 @@ export default function DialogHost({
           sources={dialog.sources}
           initialDest={dialog.dest}
           initialFolder={dialog.folder}
+          onEnqueued={onOpEnqueued}
           onClose={onClose}
-          onDone={onRefreshBoth}
           onToast={onToast}
         />
       ) : null}
@@ -215,8 +214,8 @@ export default function DialogHost({
         <ArchiveDialog
           sources={dialog.sources}
           initialPath={dialog.dest}
+          onEnqueued={onOpEnqueued}
           onClose={onClose}
-          onDone={onRefresh}
           onToast={onToast}
         />
       ) : null}
@@ -227,10 +226,15 @@ export default function DialogHost({
           archive={dialog.archive}
           destDir={dialog.destDir}
           sources={dialog.sources}
-          afterMove={dialog.afterMove}
+          onEnqueued={(opId) =>
+            onOpEnqueued(opId, (res) => {
+              // Move-into-archive cleanup runs after the queued op succeeds.
+              if (res.ok && dialog.afterMove) {
+                void dialog.afterMove();
+              }
+            })
+          }
           onClose={onClose}
-          onDone={onRefreshBoth}
-          onToast={onToast}
         />
       ) : null}
 
@@ -238,9 +242,8 @@ export default function DialogHost({
         <ArchiveDeleteDialog
           archive={dialog.archive}
           targets={dialog.targets}
+          onEnqueued={onOpEnqueued}
           onClose={onClose}
-          onDone={onRefreshBoth}
-          onToast={onToast}
         />
       ) : null}
 
@@ -290,9 +293,8 @@ export default function DialogHost({
         <DeleteDialog
           targets={dialog.targets}
           names={dialog.names}
+          onEnqueued={onOpEnqueued}
           onClose={onClose}
-          onDone={onRefreshBoth}
-          onToast={onToast}
         />
       ) : null}
 

@@ -52,6 +52,109 @@ func TestCopyFile(t *testing.T) {
 	}
 }
 
+// TestPauseResume parks a copy while it is transferring and lets it finish
+// after Resume. The copy runs on a goroutine; the first progress event pauses
+// it, so the byte counter must stop below the total until it is resumed.
+func TestPauseResume(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "big.bin")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.WriteFile(src, make([]byte, 8<<20), 0o644); err != nil { // 8 MiB > one 1 MiB chunk
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := newManager(t)
+	const opID = "pause-op"
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Run(CopyOptions{OpID: opID, Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "ask"})
+		done <- err
+	}()
+
+	// Pause as soon as the copy reports its totals.
+	for range 200 {
+		if m.Pause(opID) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// While paused the copy must not reach its total. It may already be past
+	// the first chunk, so only wait for it to settle: no further progress for
+	// a while means it is parked.
+	settled := m.LastProgress(opID).Done
+	for range 50 {
+		time.Sleep(10 * time.Millisecond)
+		if now := m.LastProgress(opID).Done; now != settled {
+			settled = now
+		}
+	}
+	// One extra window: the counter must not move while parked.
+	time.Sleep(50 * time.Millisecond)
+	if after := m.LastProgress(opID).Done; after != settled {
+		t.Fatalf("progress advanced while paused: %d -> %d", settled, after)
+	}
+
+	if !m.Resume(opID) {
+		t.Fatal("Resume should report the paused operation")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("copy did not finish after resume")
+	}
+	info, err := os.Stat(filepath.Join(dstDir, "big.bin"))
+	if err != nil || info.Size() != int64(8<<20) {
+		t.Fatalf("copied size = %d, err = %v", info.Size(), err)
+	}
+}
+
+// TestPauseCancel verifies that cancelling a paused copy wakes it up instead
+// of deadlocking on the pause gate.
+func TestPauseCancel(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "big.bin")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.WriteFile(src, make([]byte, 8<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := newManager(t)
+	const opID = "pause-cancel"
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Run(CopyOptions{OpID: opID, Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "ask"})
+		done <- err
+	}()
+
+	for range 200 {
+		if m.Pause(opID) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !m.Cancel(opID) {
+		t.Fatal("Cancel should report the running operation")
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled copy should report an error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cancel did not wake the paused copy")
+	}
+}
+
 func TestCopySkipOnError(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "proj")

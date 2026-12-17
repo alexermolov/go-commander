@@ -1,6 +1,7 @@
 package fsops
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -44,15 +45,22 @@ func (e entryInfo) IsDir() bool        { return e.dir }
 func (e entryInfo) Sys() any           { return nil }
 
 // countFile wraps a file being read into an archive to report progress and to
-// mark the file as finished once the archiver closes it.
+// mark the file as finished once the archiver closes it. before parks the read
+// while the operation is paused.
 type countFile struct {
 	io.ReadCloser
 	info    fs.FileInfo
+	before  func() error
 	onRead  func(int)
 	onClose func()
 }
 
 func (f *countFile) Read(p []byte) (int, error) {
+	if f.before != nil {
+		if err := f.before(); err != nil {
+			return 0, err
+		}
+	}
 	n, err := f.ReadCloser.Read(p)
 	if n > 0 {
 		f.onRead(n)
@@ -131,7 +139,7 @@ func (m *Manager) Archive(req ArchiveRequest) error {
 	ps := m.newProgress(req.OpID, "archive", total, totalFiles)
 	ps.emit(true)
 
-	files := archiveEntries(plans, ps)
+	files := archiveEntries(ctx, plans, ps)
 
 	out, err := os.Create(req.DestPath)
 	if err != nil {
@@ -151,11 +159,11 @@ func (m *Manager) Archive(req ArchiveRequest) error {
 
 // archiveEntries converts the source plans into archive FileInfos, rooted at
 // each source's base name.
-func archiveEntries(plans []*sourcePlan, ps *progressState) []archives.FileInfo {
+func archiveEntries(ctx context.Context, plans []*sourcePlan, ps *progressState) []archives.FileInfo {
 	var files []archives.FileInfo
 	for _, sp := range plans {
 		if !sp.isDir {
-			files = append(files, archiveFileInfo(sp.base, sp.entries[0], ps))
+			files = append(files, archiveFileInfo(ctx, sp.base, sp.entries[0], ps))
 			continue
 		}
 		files = append(files, archives.FileInfo{
@@ -163,13 +171,13 @@ func archiveEntries(plans []*sourcePlan, ps *progressState) []archives.FileInfo 
 			NameInArchive: sp.base,
 		})
 		for _, e := range sp.entries {
-			files = append(files, archiveFileInfo(sp.base+"/"+e.rel, e, ps))
+			files = append(files, archiveFileInfo(ctx, sp.base+"/"+e.rel, e, ps))
 		}
 	}
 	return files
 }
 
-func archiveFileInfo(name string, e planEntry, ps *progressState) archives.FileInfo {
+func archiveFileInfo(ctx context.Context, name string, e planEntry, ps *progressState) archives.FileInfo {
 	info := entryInfo{name: path.Base(name), size: e.size, mode: 0o644, mod: e.modTime, dir: e.isDir}
 	if e.isDir {
 		info.mode = fs.ModeDir | 0o755
@@ -179,6 +187,9 @@ func archiveFileInfo(name string, e planEntry, ps *progressState) archives.FileI
 		open := e.open
 		display := name
 		fi.Open = func() (fs.File, error) {
+			if err := ps.wait(ctx); err != nil {
+				return nil, err
+			}
 			rc, err := open()
 			if err != nil {
 				return nil, err
@@ -187,6 +198,7 @@ func archiveFileInfo(name string, e planEntry, ps *progressState) archives.FileI
 			return &countFile{
 				ReadCloser: rc,
 				info:       info,
+				before:     func() error { return ps.wait(ctx) },
 				onRead:     func(n int) { ps.addBytes(int64(n), display) },
 				onClose:    func() { ps.fileDone(display) },
 			}, nil

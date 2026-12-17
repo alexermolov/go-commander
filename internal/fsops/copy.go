@@ -137,6 +137,11 @@ func (ps *progressState) addBytes(n int64, file string) {
 	ps.emit(false)
 }
 
+// wait parks the operation while it is paused, honouring cancellation.
+func (ps *progressState) wait(ctx context.Context) error {
+	return ps.m.waitIfPaused(ctx, ps.p.OpID)
+}
+
 func (ps *progressState) fileDone(file string) {
 	ps.fileCount++
 	ps.p.Files = ps.fileCount
@@ -219,7 +224,7 @@ func (m *Manager) Run(opts CopyOptions) ([]string, error) {
 
 func (r *copyRun) runPlans(ctx context.Context, plans []*sourcePlan) error {
 	for _, sp := range plans {
-		if err := ctx.Err(); err != nil {
+		if err := r.ps.wait(ctx); err != nil {
 			return err
 		}
 		r.planDone = r.ps.p.Done
@@ -255,7 +260,7 @@ func (r *copyRun) runPlan(ctx context.Context, sp *sourcePlan) error {
 	}
 	var dirMetas []dirMeta
 	for _, entry := range sp.entries {
-		if err := ctx.Err(); err != nil {
+		if err := r.ps.wait(ctx); err != nil {
 			return err
 		}
 		target := filepath.Join(dst, filepath.FromSlash(entry.rel))
@@ -461,7 +466,7 @@ func (r *copyRun) accountSkip(path string, size int64, files int) {
 func copyWithProgress(ctx context.Context, dst io.Writer, src io.Reader, displayPath string, ps *progressState) error {
 	buf := make([]byte, 1<<20) // 1 MiB
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := ps.wait(ctx); err != nil {
 			return err
 		}
 		n, rerr := src.Read(buf)

@@ -1739,6 +1739,148 @@ kbd {
   cursor: pointer;
 }
 
+/* ---------------------------------------------------------- ops queue */
+
+.ops-queue {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  max-height: 220px;
+}
+
+.ops-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.ops-queue-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  overflow-y: auto;
+}
+
+.op-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.op-card-error {
+  border-color: var(--danger);
+}
+
+.op-card-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+.op-card-icon {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+.op-card-title {
+  flex: 0 0 auto;
+  color: var(--text);
+}
+
+.op-card-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.op-card-actions {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.op-card-btn {
+  font-size: 11px;
+  padding: 2px 10px;
+}
+
+.op-state {
+  flex: 0 0 auto;
+  font-size: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 0 7px;
+  line-height: 15px;
+  color: var(--text-dim);
+  background: var(--panel-3);
+  white-space: nowrap;
+}
+
+.op-state-done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.op-state-error,
+.op-state-conflict {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.op-state-paused {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.op-card-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 20px;
+}
+
+.progress-bar-paused .progress-fill {
+  background: var(--warning);
+}
+
+.op-card-error-text {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .danger-hint {
   color: var(--danger);
   font-size: 12px;

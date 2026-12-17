@@ -87,7 +87,7 @@ func (m *Manager) runRemote(opts CopyOptions) ([]string, error) {
 	}
 
 	for _, sp := range plans {
-		if err := ctx.Err(); err != nil {
+		if err := ps.wait(ctx); err != nil {
 			ps.finish(err)
 			return r.skipped, err
 		}
@@ -153,7 +153,7 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 	// File-by-file transfer with conflict resolution.
 	anySkipped := false
 	for _, it := range sp.items {
-		if err := ctx.Err(); err != nil {
+		if err := r.ps.wait(ctx); err != nil {
 			return err
 		}
 		if it.isDir {
@@ -399,8 +399,8 @@ func (m *Manager) deleteRemote(req DeleteRequest) ([]string, error) {
 	var skipped []string
 	var err error
 	for i, p := range req.Paths {
-		if cerr := ctx.Err(); cerr != nil {
-			err = cerr
+		if werr := ps.wait(ctx); werr != nil {
+			err = werr
 			break
 		}
 		if vfs.IsRemote(p) {
@@ -440,7 +440,7 @@ var errSkipTree = errors.New("tree skipped")
 
 // removeRemoteTree deletes a remote path recursively with progress.
 func removeRemoteTree(ctx context.Context, p string, ps *progressState, decide func(context.Context, string, error) DeleteChoice) error {
-	if err := ctx.Err(); err != nil {
+	if err := ps.wait(ctx); err != nil {
 		return err
 	}
 	info, err := vfs.StatInfo(ctx, p)

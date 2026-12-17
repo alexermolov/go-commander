@@ -14,6 +14,8 @@ import HotkeyBar from './components/HotkeyBar';
 import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
 import { CommandPalette } from './components/CommandPalette';
 import { PasswordDialog } from './components/dialogs';
+import OpsQueue from './components/OpsQueue';
+import { useOpQueue } from './hooks/useOpQueue';
 import { COMMANDER_MIME, type Row } from './components/FileTable';
 import type {
   AppConfig,
@@ -21,8 +23,10 @@ import type {
   Drive,
   FoundEntry,
   NetLocation,
+  OpResult,
   PanelState,
   PasswordPromptEvent,
+  QueuedOp,
   Session,
   Side,
   SortKey,
@@ -414,6 +418,61 @@ export default function App() {
     refresh('right');
   }, [refresh]);
 
+  // handleOpFinished reacts to a queued operation reaching a finished state:
+  // both panels are resynced (a partial copy/delete still changes listings) and
+  // the outcome is toasted. Conflicts wait for a queue-panel decision instead.
+  const handleOpFinished = useCallback(
+    (op: QueuedOp) => {
+      refreshBoth();
+      if (op.state === 'conflict') {
+        return;
+      }
+      const title = (() => {
+        switch (op.kind) {
+          case 'copy':
+            return t('op.copy.title');
+          case 'move':
+            return t('op.move.title');
+          case 'delete':
+            return t('dialog.delete.title');
+          case 'extract':
+            return t('op.extract.title');
+          case 'archive':
+            return t('op.archive.title');
+          default:
+            return t('op.archiveEdit.title');
+        }
+      })();
+      if (op.state === 'done') {
+        const skipped = op.result?.skipped?.length ?? 0;
+        if (skipped > 0) {
+          addToast(
+            t(op.kind === 'delete' ? 'toast.deletedSkipped' : 'toast.opDoneSkipped', {
+              op: title,
+              n: formatCount(skipped),
+            }),
+            'info',
+          );
+        } else {
+          addToast(t(op.kind === 'delete' ? 'toast.deleted' : 'toast.opDone', { op: title }), 'info');
+        }
+        return;
+      }
+      if (op.state === 'error') {
+        addToast(op.result?.error ?? t('dialog.unknownError'), 'error');
+        return;
+      }
+      addToast(t('dialog.canceled'), 'info');
+    },
+    [addToast, t, refreshBoth],
+  );
+
+  // The backend operation queue: state snapshot, per-op progress and the
+  // prompt of the running operation, rendered as a docked panel below the
+  // file panels.
+  const opQueue = useOpQueue({ onFinished: handleOpFinished });
+  const { ops, progressOf, prompt, setPrompt, register, whenDone } = opQueue;
+
   const historyGo = useCallback(
     (s: Side, delta: number) => {
       const t = activeTabOf(panels[s]);
@@ -592,44 +651,36 @@ export default function App() {
 
   // deleteMovedSources removes the originals after a move into an archive:
   // real files are deleted, entries inside editable archives are removed with
-  // an archive edit. Sources in read-only archives are kept, so such a move
-  // degrades to a copy.
-  const deleteMovedSources = useCallback(
-    async (sources: string[]) => {
-      const real = sources.filter((p) => !isVirtualPath(p));
-      if (real.length > 0) {
-        const res = await api.deletePaths({ opId: uid(), paths: real, recycle: false });
-        if (!res.ok) {
-          addToast(res.error ?? t('dialog.deleteFailed'), 'error');
-        }
+  // an archive edit. Both run through the queue; the queue panel reports the
+  // outcome. Sources in read-only archives are kept, so such a move degrades
+  // to a copy.
+  const deleteMovedSources = useCallback(async (sources: string[]) => {
+    const real = sources.filter((p) => !isVirtualPath(p));
+    if (real.length > 0) {
+      await api.queueDelete({ opId: uid(), paths: real, recycle: false });
+    }
+    const byArchive = new Map<string, string[]>();
+    for (const p of sources) {
+      if (!isVirtualPath(p) || !isEditableArchiveVirtualPath(p) || !innerPathOf(p)) {
+        continue;
       }
-      const byArchive = new Map<string, string[]>();
-      for (const p of sources) {
-        if (!isVirtualPath(p) || !isEditableArchiveVirtualPath(p) || !innerPathOf(p)) {
-          continue;
-        }
-        const archive = archiveFileOf(p)!;
-        const list = byArchive.get(archive) ?? [];
-        list.push(innerPathOf(p));
-        byArchive.set(archive, list);
-      }
-      for (const [archive, deletes] of byArchive) {
-        const res = await api.archiveEdit({
-          opId: uid(),
-          archive,
-          deletes,
-          renames: [],
-          newDirs: [],
-          adds: [],
-          mode: 'ask',
-        });
-        if (!res.ok) {
-          addToast(res.error ?? t('dialog.deleteFailed'), 'error');
-        }
-      }
-    },
-    [addToast, t],
-  );
+      const archive = archiveFileOf(p)!;
+      const list = byArchive.get(archive) ?? [];
+      list.push(innerPathOf(p));
+      byArchive.set(archive, list);
+    }
+    for (const [archive, deletes] of byArchive) {
+      await api.queueArchiveEdit({
+        opId: uid(),
+        archive,
+        deletes,
+        renames: [],
+        newDirs: [],
+        adds: [],
+        mode: 'ask',
+      });
+    }
+  }, []);
 
   // startArchiveAdd routes a copy/move whose destination lives inside an
   // editable archive: the sources are added with an archive edit, and a move
@@ -721,13 +772,14 @@ export default function App() {
       return;
     }
     const opId = uid();
-    const res = await api.run({
+    await api.queueRun({
       opId,
       op: 'copy',
       sources: names.map((n) => joinPath(srcTab.path, n)),
       destDir: dstTab.path,
       mode: 'newer',
     });
+    const res = await whenDone(opId);
     if (res.ok) {
       const skipped = res.skipped?.length ?? 0;
       if (skipped > 0) {
@@ -735,13 +787,12 @@ export default function App() {
       } else {
         addToast(t('toast.syncDone', { n: formatCount(names.length) }), 'info');
       }
-      refreshBoth();
     } else if (res.canceled) {
       addToast(t('dialog.canceled'), 'info');
     } else {
       addToast(res.error ?? t('toast.syncFailed'), 'error');
     }
-  }, [addToast, panels, side, otherSide, t, refreshBoth]);
+  }, [addToast, panels, side, otherSide, t, whenDone]);
 
   const startArchive = useCallback(() => {
     const sources = selectedPaths();
@@ -913,30 +964,25 @@ export default function App() {
       startArchiveAdd(fileClipboard.op, fileClipboard.paths, tab.path);
       return;
     }
-    if (fileClipboard.op === 'move' && fileClipboard.paths.some((p) => isVirtualPath(p))) {
-      // Moving out of an archive is not supported; degrade to a copy so the
-      // originals stay in the archive.
-      setDialog({
-        kind: 'copymove',
-        op: 'copy',
-        sources: fileClipboard.paths,
-        dest: tab.path,
-        autoStart: true,
+    // Moving out of an archive is not supported; degrade to a copy so the
+    // originals stay in the archive.
+    const op =
+      fileClipboard.op === 'move' && fileClipboard.paths.some((p) => isVirtualPath(p))
+        ? 'copy'
+        : fileClipboard.op;
+    // Enqueue directly: conflicts and locked files are resolved by the queue
+    // prompt while the operation runs. A cut clipboard is cleared once the
+    // move succeeds.
+    const opId = uid();
+    void api.queueRun({ opId, op, sources: fileClipboard.paths, destDir: tab.path, mode: 'ask' });
+    if (op === 'move') {
+      register(opId, (res) => {
+        if (res.ok) {
+          setFileClipboard(null);
+        }
       });
-      return;
     }
-    // Route through the copy/move dialog so conflicts and locked files are
-    // resolved with proper UI instead of blocking the operation. autoStart runs
-    // it immediately, and onDone clears a cut clipboard after a successful move.
-    setDialog({
-      kind: 'copymove',
-      op: fileClipboard.op,
-      sources: fileClipboard.paths,
-      dest: tab.path,
-      autoStart: true,
-      onDone: fileClipboard.op === 'move' ? () => setFileClipboard(null) : undefined,
-    });
-  }, [fileClipboard, panels, side, addToast, startArchiveAdd, t]);
+  }, [fileClipboard, panels, side, addToast, startArchiveAdd, register, t]);
 
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
@@ -1491,6 +1537,8 @@ export default function App() {
         ))}
       </main>
 
+      <OpsQueue ops={ops} progressOf={progressOf} prompt={prompt} onPrompt={setPrompt} />
+
       <HotkeyBar onOpenCommands={openCommands} />
 
       {viewer ? (
@@ -1518,6 +1566,11 @@ export default function App() {
         onClose={() => setDialog(null)}
         onRefresh={() => refresh(side)}
         onRefreshBoth={refreshBoth}
+        onOpEnqueued={(opId, after) => {
+          if (after) {
+            register(opId, after);
+          }
+        }}
         onOpenViewer={setViewer}
         onToast={addToast}
         onSetNewItemHours={(h) => setNewItemHours(h)}

@@ -83,8 +83,8 @@ func (m *Manager) Delete(req DeleteRequest) ([]string, error) {
 		// Recycling in batches lets us advance progress after each batch.
 		const recycleBatch = 64
 		for i := 0; i < len(req.Paths); i += recycleBatch {
-			if cerr := ctx.Err(); cerr != nil {
-				err = cerr
+			if werr := ps.wait(ctx); werr != nil {
+				err = werr
 				break
 			}
 			end := i + recycleBatch
@@ -127,8 +127,8 @@ func (m *Manager) Delete(req DeleteRequest) ([]string, error) {
 			return choice
 		}
 		for _, p := range req.Paths {
-			if cerr := ctx.Err(); cerr != nil {
-				err = cerr
+			if werr := ps.wait(ctx); werr != nil {
+				err = werr
 				break
 			}
 			if _, perr := removeTree(ctx, p, ps, decideRecorded); perr != nil {
@@ -187,7 +187,7 @@ func skipPath(path string, ps *progressState) {
 // the subtree as skipped. The bool result reports whether anything was left
 // behind.
 func removeTree(ctx context.Context, path string, ps *progressState, decide func(context.Context, string, error) DeleteChoice) (bool, error) {
-	if err := ctx.Err(); err != nil {
+	if err := ps.wait(ctx); err != nil {
 		return false, err
 	}
 	info, err := os.Lstat(path)

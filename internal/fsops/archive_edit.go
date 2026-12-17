@@ -41,11 +41,11 @@ type ArchiveAdd struct {
 
 // editEntry is one entry of the archive being rebuilt.
 type editEntry struct {
-	name   string // slash-separated inner path
-	dir    bool
-	size   int64
+	name    string // slash-separated inner path
+	dir     bool
+	size    int64
 	modTime time.Time
-	open   func() (io.ReadCloser, error) // nil for directories
+	open    func() (io.ReadCloser, error) // nil for directories
 }
 
 // ArchiveEdit rewrites the archive with the requested changes applied. The
@@ -119,11 +119,11 @@ func (m *Manager) ArchiveEdit(req ArchiveEditRequest) error {
 
 	// Walk the existing entries.
 	type walkEntry struct {
-		name   string
-		dir    bool
-		size   int64
+		name    string
+		dir     bool
+		size    int64
 		modTime time.Time
-		open   func() (io.ReadCloser, error)
+		open    func() (io.ReadCloser, error)
 	}
 	var existing []walkEntry
 	exists := make(map[string]bool)
@@ -309,7 +309,7 @@ func (m *Manager) ArchiveEdit(req ArchiveEditRequest) error {
 		if removed[i] {
 			continue // overwritten by an add
 		}
-		files = append(files, archiveFileInfo(e.name, planEntry{
+		files = append(files, archiveFileInfo(ctx, e.name, planEntry{
 			isDir:   e.dir,
 			size:    e.size,
 			modTime: e.modTime,
