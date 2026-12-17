@@ -3,24 +3,26 @@
 
 import type {
   AppConfig,
-  	ArchiveRequest,
-  	CopyConflictEvent,
-  	CopyErrorEvent,
-  DeleteErrorEvent,
-  DeleteRequest,
-  Drive,
-  DuplicateGroup,
-  ExtractRequest,
-  FindBatch,
-  FindDone,
-  FindRequest,
-  FindStartResult,
-  HashResult,
-  ListResult,
-  OpResult,
-  PathInfo,
-  NetLocation,
-  Progress,
+	  ArchiveRequest,
+	  ArchiveEditRequest,
+	  CopyConflictEvent,
+	  CopyErrorEvent,
+	  DeleteErrorEvent,
+	  DeleteRequest,
+	  Drive,
+	  DuplicateGroup,
+	  ExtractRequest,
+	  FindBatch,
+	  FindDone,
+	  FindRequest,
+	  FindStartResult,
+	  HashResult,
+	  ListResult,
+	  OpResult,
+	  PathInfo,
+	  NetLocation,
+	  PasswordPromptEvent,
+	  Progress,
   RenamePair,
   RunRequest,
   SizeInfo,
@@ -88,6 +90,8 @@ export const api = {
     bindings().FS.FindDuplicates(paths, algorithm) as Promise<DuplicateGroup[]>,
   compareFiles: (a: string, b: string) =>
     bindings().FS.CompareFiles(a, b) as Promise<boolean>,
+  resolvePassword: (id: string, password: string) =>
+    bindings().FS.ResolvePassword(id, password) as Promise<boolean>,
 
   run: (req: RunRequest) => bindings().Ops.Run(req) as Promise<OpResult>,
   cancel: (opId: string) => bindings().Ops.Cancel(opId) as Promise<boolean>,
@@ -107,6 +111,8 @@ export const api = {
   renameBatch: (pairs: RenamePair[]) =>
     bindings().Ops.RenameBatch(pairs) as Promise<OpResult>,
   archive: (req: ArchiveRequest) => bindings().Ops.Archive(req) as Promise<OpResult>,
+  archiveEdit: (req: ArchiveEditRequest) =>
+    bindings().Ops.ArchiveEdit(req) as Promise<OpResult>,
   extract: (req: ExtractRequest) => bindings().Ops.Extract(req) as Promise<OpResult>,
 
   read: (path: string, limit = 8 << 20) =>
@@ -238,6 +244,18 @@ export function onFileDrop(cb: (x: number, y: number, paths: string[]) => void):
     }
   }, false);
   return () => rt.OnFileDropOff?.();
+}
+
+// onPasswordRequest subscribes to archive password prompts (7z/rar): the
+// pending read blocks until the prompt is answered via api.resolvePassword.
+export function onPasswordRequest(cb: (e: PasswordPromptEvent) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('fs:password', (...args: unknown[]) => {
+    cb(args[0] as PasswordPromptEvent);
+  });
 }
 
 // onTermOutput receives chunks of shell output (base64-encoded bytes).

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, copyText, isWails, onFileDrop } from './api';
+import { api, copyText, isWails, onFileDrop, onPasswordRequest } from './api';
 import { useI18n } from './i18n';
 import { applyTheme, detectTheme, persistTheme } from './theme';
 import type { Theme } from './theme';
@@ -13,6 +13,7 @@ import type { Dialog } from './components/DialogHost';
 import HotkeyBar from './components/HotkeyBar';
 import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
 import { CommandPalette } from './components/CommandPalette';
+import { PasswordDialog } from './components/dialogs';
 import { COMMANDER_MIME, type Row } from './components/FileTable';
 import type {
   AppConfig,
@@ -21,6 +22,7 @@ import type {
   FoundEntry,
   NetLocation,
   PanelState,
+  PasswordPromptEvent,
   Session,
   Side,
   SortKey,
@@ -35,6 +37,7 @@ import {
   formatSize,
   hostDirOf,
   innerPathOf,
+  isEditableArchiveVirtualPath,
   isRemotePath,
   isVirtualPath,
   joinPath,
@@ -76,6 +79,7 @@ export default function App() {
     return v ? parseInt(v, 10) : 24;
   });
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState<PasswordPromptEvent | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [locations, setLocations] = useState<NetLocation[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
@@ -119,6 +123,16 @@ export default function App() {
     applyTheme(theme);
     persistTheme(theme);
   }, [theme]);
+
+  // Archive password prompts (7z/rar) arrive while a read operation is
+  // blocked; they are answered through a modal rendered above everything
+  // else, without disturbing any dialog that is already open.
+  useEffect(() => {
+    if (!isWails()) {
+      return;
+    }
+    return onPasswordRequest((e) => setPasswordPrompt(e));
+  }, []);
 
   // ------------------------------------------------------------ loading
 
@@ -352,7 +366,7 @@ export default function App() {
         return;
       }
       const virtual = isVirtualPath(entry.path);
-      if (edit && virtual) {
+      if (edit && virtual && !isEditableArchiveVirtualPath(entry.path)) {
         addToast(t('toast.editArchiveDisabled'), 'error');
         return;
       }
@@ -488,7 +502,7 @@ export default function App() {
         return;
       }
       const virtual = isVirtualPath(cur.path);
-      if (edit && virtual) {
+      if (edit && virtual && !isEditableArchiveVirtualPath(cur.path)) {
         addToast(t('toast.editArchiveDisabled'), 'error');
         return;
       }
@@ -575,6 +589,83 @@ export default function App() {
     void invokeContextMenu(cur.path, point.x, point.y);
   }, [cursorEntry, invokeContextMenu, side, tab.cursor]);
 
+  // deleteMovedSources removes the originals after a move into an archive:
+  // real files are deleted, entries inside editable archives are removed with
+  // an archive edit. Sources in read-only archives are kept, so such a move
+  // degrades to a copy.
+  const deleteMovedSources = useCallback(
+    async (sources: string[]) => {
+      const real = sources.filter((p) => !isVirtualPath(p));
+      if (real.length > 0) {
+        const res = await api.deletePaths({ opId: uid(), paths: real, recycle: false });
+        if (!res.ok) {
+          addToast(res.error ?? t('dialog.deleteFailed'), 'error');
+        }
+      }
+      const byArchive = new Map<string, string[]>();
+      for (const p of sources) {
+        if (!isVirtualPath(p) || !isEditableArchiveVirtualPath(p) || !innerPathOf(p)) {
+          continue;
+        }
+        const archive = archiveFileOf(p)!;
+        const list = byArchive.get(archive) ?? [];
+        list.push(innerPathOf(p));
+        byArchive.set(archive, list);
+      }
+      for (const [archive, deletes] of byArchive) {
+        const res = await api.archiveEdit({
+          opId: uid(),
+          archive,
+          deletes,
+          renames: [],
+          newDirs: [],
+          adds: [],
+          mode: 'ask',
+        });
+        if (!res.ok) {
+          addToast(res.error ?? t('dialog.deleteFailed'), 'error');
+        }
+      }
+    },
+    [addToast, t],
+  );
+
+  // startArchiveAdd routes a copy/move whose destination lives inside an
+  // editable archive: the sources are added with an archive edit, and a move
+  // removes the originals afterwards.
+  const startArchiveAdd = useCallback(
+    (op: 'copy' | 'move', sources: string[], destDir: string) => {
+      const archive = archiveFileOf(destDir);
+      if (!archive || !isEditableArchiveVirtualPath(destDir)) {
+        addToast(t('toast.cannotPasteToVirtual'), 'error');
+        return;
+      }
+      if (op === 'move') {
+        // Moving a folder into itself (or into its own subtree) inside the
+        // same archive would delete the freshly added copy afterwards.
+        const dest = innerPathOf(destDir);
+        for (const s of sources) {
+          if (isVirtualPath(s) && archiveFileOf(s) === archive) {
+            const src = innerPathOf(s);
+            if (src && (dest === src || dest.startsWith(src + '/'))) {
+              addToast(t('toast.cannotMoveIntoItself'), 'error');
+              return;
+            }
+          }
+        }
+      }
+      setDialog({
+        kind: 'archiveadd',
+        op,
+        archive,
+        destDir: innerPathOf(destDir),
+        sources,
+        afterMove: op === 'move' ? () => deleteMovedSources(sources) : undefined,
+      });
+    },
+    [addToast, deleteMovedSources, t],
+  );
+
   const startCopyMove = useCallback(
     (op: 'copy' | 'move', cursorOnly: boolean) => {
       let sources: string[];
@@ -590,6 +681,12 @@ export default function App() {
       if (sources.length === 0) {
         return;
       }
+      if (otherTab && isVirtualPath(otherTab.path) && isEditableArchiveVirtualPath(otherTab.path)) {
+        // The other panel browses inside an editable archive: copy/move
+        // directly into it instead of falling back to the host folder.
+        startArchiveAdd(op, sources, otherTab.path);
+        return;
+      }
       if (op === 'move' && sources.some((p) => isVirtualPath(p))) {
         addToast(t('toast.moveFromArchive'), 'error');
         return;
@@ -600,7 +697,7 @@ export default function App() {
       }
       setDialog({ kind: 'copymove', op, sources, dest });
     },
-    [addToast, cursorEntry, otherTab, selectedPaths, t],
+    [addToast, cursorEntry, otherTab, selectedPaths, startArchiveAdd, t],
   );
 
   const startSync = useCallback(async () => {
@@ -687,7 +784,7 @@ export default function App() {
   );
 
   const startMkdir = useCallback(() => {
-    if (isVirtualPath(tab.path)) {
+    if (isVirtualPath(tab.path) && !isEditableArchiveVirtualPath(tab.path)) {
       addToast(t('toast.cannotCreateFolderInArchive'), 'error');
       return;
     }
@@ -695,7 +792,7 @@ export default function App() {
   }, [addToast, tab.path, t]);
 
   const startNewFile = useCallback(() => {
-    if (isVirtualPath(tab.path)) {
+    if (isVirtualPath(tab.path) && !isEditableArchiveVirtualPath(tab.path)) {
       addToast(t('toast.cannotCreateFileInArchive'), 'error');
       return;
     }
@@ -708,7 +805,20 @@ export default function App() {
       return;
     }
     if (paths.some((p) => isVirtualPath(p))) {
-      addToast(t('toast.cannotDeleteInArchive'), 'error');
+      // Entries can be deleted only when they all live in the same editable
+      // archive (no nested archives on the way).
+      const archives = [
+        ...new Set(paths.filter((p) => isVirtualPath(p)).map((p) => archiveFileOf(p) ?? '')),
+      ];
+      const editable =
+        paths.every((p) => isVirtualPath(p)) &&
+        archives.length === 1 &&
+        paths.every((p) => isEditableArchiveVirtualPath(p) && innerPathOf(p) !== '');
+      if (!editable) {
+        addToast(t('toast.cannotDeleteInArchive'), 'error');
+        return;
+      }
+      setDialog({ kind: 'archivedelete', archive: archives[0], targets: paths });
       return;
     }
     setDialog({ kind: 'delete', targets: paths, names: paths.map((p) => baseName(p)) });
@@ -719,7 +829,10 @@ export default function App() {
     if (!cur) {
       return;
     }
-    if (isVirtualPath(cur.path)) {
+    if (
+      isVirtualPath(cur.path) &&
+      (!isEditableArchiveVirtualPath(cur.path) || !innerPathOf(cur.path))
+    ) {
       addToast(t('toast.cannotRenameInArchive'), 'error');
       return;
     }
@@ -778,10 +891,8 @@ export default function App() {
     if (paths.length === 0) {
       return;
     }
-    if (paths.some((p) => isVirtualPath(p))) {
-      addToast(t('toast.moveFromArchive'), 'error');
-      return;
-    }
+    // Virtual paths may be cut as well: pasting into an editable archive
+    // moves them, pasting elsewhere degrades to a copy.
     setFileClipboard({ paths, op: 'move' });
     addToast(t('toast.cut', { n: formatCount(paths.length) }), 'info');
   }, [selectedPaths, addToast, t]);
@@ -796,11 +907,21 @@ export default function App() {
       return;
     }
     if (isVirtualPath(tab.path)) {
-      addToast(t('toast.cannotPasteToVirtual'), 'error');
+      // Pasting into an editable archive adds the sources with an archive
+      // edit (moves remove the originals afterwards).
+      startArchiveAdd(fileClipboard.op, fileClipboard.paths, tab.path);
       return;
     }
     if (fileClipboard.op === 'move' && fileClipboard.paths.some((p) => isVirtualPath(p))) {
-      addToast(t('toast.moveFromArchive'), 'error');
+      // Moving out of an archive is not supported; degrade to a copy so the
+      // originals stay in the archive.
+      setDialog({
+        kind: 'copymove',
+        op: 'copy',
+        sources: fileClipboard.paths,
+        dest: tab.path,
+        autoStart: true,
+      });
       return;
     }
     // Route through the copy/move dialog so conflicts and locked files are
@@ -814,7 +935,7 @@ export default function App() {
       autoStart: true,
       onDone: fileClipboard.op === 'move' ? () => setFileClipboard(null) : undefined,
     });
-  }, [fileClipboard, panels, side, addToast, t]);
+  }, [fileClipboard, panels, side, addToast, startArchiveAdd, t]);
 
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
@@ -1157,12 +1278,6 @@ export default function App() {
       } else {
         destDir = targetTab.path;
       }
-      if (isVirtualPath(destDir)) {
-        const host = hostDirOf(destDir);
-        if (host) {
-          destDir = host;
-        }
-      }
 
       const mergingIntoSelf =
         sourceSide === targetSide && sourcePaths.length === 1 && sourcePaths[0] === destDir;
@@ -1171,13 +1286,25 @@ export default function App() {
       }
 
       let op: 'copy' | 'move' = e.ctrlKey ? 'copy' : 'move';
+      if (isVirtualPath(destDir) && isEditableArchiveVirtualPath(destDir)) {
+        // Dropping into an editable archive adds the sources with an archive
+        // edit (moves remove the originals afterwards).
+        startArchiveAdd(op, sourcePaths, destDir);
+        return;
+      }
       if (op === 'move' && sourcePaths.some((p) => isVirtualPath(p))) {
         op = 'copy';
+      }
+      if (isVirtualPath(destDir)) {
+        const host = hostDirOf(destDir);
+        if (host) {
+          destDir = host;
+        }
       }
 
       setDialog({ kind: 'copymove', op, sources: sourcePaths, dest: destDir });
     },
-    [panels],
+    [panels, startArchiveAdd],
   );
 
   // External OS file drop (e.g. from Explorer).
@@ -1197,6 +1324,12 @@ export default function App() {
         return;
       }
       let destDir = rowPath && rowIsDir ? rowPath : t.path;
+      if (isVirtualPath(destDir) && isEditableArchiveVirtualPath(destDir)) {
+        // Files dropped from the OS into an editable archive are added with
+        // an archive edit.
+        startArchiveAdd('copy', paths, destDir);
+        return;
+      }
       if (isVirtualPath(destDir)) {
         const host = hostDirOf(destDir);
         if (host) {
@@ -1206,7 +1339,7 @@ export default function App() {
       setDialog({ kind: 'copymove', op: 'copy', sources: paths, dest: destDir });
     });
     return cancel;
-  }, []);
+  }, [startArchiveAdd]);
 
   // ------------------------------------------------------------- rendering
 
@@ -1432,6 +1565,20 @@ export default function App() {
           onOpen={openFound}
           onOpenFile={openFoundFile}
           focusSignal={finderFocus}
+        />
+      ) : null}
+
+      {passwordPrompt ? (
+        <PasswordDialog
+          name={passwordPrompt.name}
+          onSubmit={(pw) => {
+            void api.resolvePassword(passwordPrompt.id, pw);
+            setPasswordPrompt(null);
+          }}
+          onCancel={() => {
+            void api.resolvePassword(passwordPrompt.id, '');
+            setPasswordPrompt(null);
+          }}
         />
       ) : null}
 

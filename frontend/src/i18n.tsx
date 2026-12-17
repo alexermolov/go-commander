@@ -102,6 +102,7 @@ const ruStrings = {
   'common.cancel': 'Отмена',
   'common.close': 'Закрыть',
   'common.create': 'Создать',
+  'common.ok': 'ОК',
   'common.rename': 'Переименовать',
   'common.save': 'Сохранить',
 
@@ -159,6 +160,7 @@ const ruStrings = {
   'toast.cannotDeleteInArchive': 'Нельзя удалять файлы внутри архива',
   'toast.cannotRenameInArchive': 'Нельзя переименовывать файлы внутри архива',
   'toast.cannotCreateArchiveInArchive': 'Нельзя создать архив внутри другого архива',
+  'toast.cannotMoveIntoItself': 'Нельзя переместить папку в саму себя',
   'toast.extractNotArchive': 'Выделенные элементы не являются архивами',
   'toast.bookmarkAdded': 'Закладка добавлена',
   'toast.mkdirFailed': 'Не удалось создать папку',
@@ -256,6 +258,7 @@ const ruStrings = {
   'op.archive.verb': 'Создать архив',
   'op.extract.title': 'Распаковка архива',
   'op.extract.verb': 'Извлечь',
+  'op.archiveEdit.title': 'Изменение архива',
 
   'dialog.enterDest': 'Укажите папку назначения',
   'dialog.destFolder': 'Папка назначения',
@@ -285,6 +288,12 @@ const ruStrings = {
   'dialog.deleting': 'Удаление…',
   'dialog.deleteToRecycle': 'Удалить в корзину',
   'dialog.deletePermanently': 'Удалить безвозвратно',
+  'dialog.archiveDelete.title': 'Удаление из архива',
+  'dialog.archiveDelete.hint': 'Элементы будут удалены из архива {name} безвозвратно.',
+  'dialog.archiveDelete.confirm': 'Удалить из архива',
+  'dialog.archiveAdd.dest': 'Папка внутри архива',
+  'dialog.password.title': 'Пароль архива',
+  'dialog.password.label': 'Пароль для {name}',
 
   'menu.bookmarks': 'Закладки',
   'menu.drives': 'Диски',
@@ -443,6 +452,7 @@ const enStrings: Record<MessageKey, string> = {
   'common.cancel': 'Cancel',
   'common.close': 'Close',
   'common.create': 'Create',
+  'common.ok': 'OK',
   'common.rename': 'Rename',
   'common.save': 'Save',
 
@@ -500,6 +510,7 @@ const enStrings: Record<MessageKey, string> = {
   'toast.cannotDeleteInArchive': 'Cannot delete files inside an archive',
   'toast.cannotRenameInArchive': 'Cannot rename files inside an archive',
   'toast.cannotCreateArchiveInArchive': 'Cannot create an archive inside another archive',
+  'toast.cannotMoveIntoItself': 'Cannot move a folder into itself',
   'toast.extractNotArchive': 'The selected items are not archives',
   'toast.bookmarkAdded': 'Bookmark added',
   'toast.mkdirFailed': 'Could not create folder',
@@ -597,6 +608,7 @@ const enStrings: Record<MessageKey, string> = {
   'op.archive.verb': 'Create archive',
   'op.extract.title': 'Extracting archive',
   'op.extract.verb': 'Extract',
+  'op.archiveEdit.title': 'Editing archive',
 
   'dialog.enterDest': 'Enter a destination folder',
   'dialog.destFolder': 'Destination folder',
@@ -626,6 +638,12 @@ const enStrings: Record<MessageKey, string> = {
   'dialog.deleting': 'Deleting…',
   'dialog.deleteToRecycle': 'Delete to recycle bin',
   'dialog.deletePermanently': 'Delete permanently',
+  'dialog.archiveDelete.title': 'Delete from archive',
+  'dialog.archiveDelete.hint': 'The items will be removed from {name} permanently.',
+  'dialog.archiveDelete.confirm': 'Delete from archive',
+  'dialog.archiveAdd.dest': 'Folder inside the archive',
+  'dialog.password.title': 'Archive password',
+  'dialog.password.label': 'Password for {name}',
 
   'menu.bookmarks': 'Bookmarks',
   'menu.drives': 'Drives',

@@ -26,7 +26,7 @@ import {
 import { api } from '../api';
 import type { TextResult, ViewerState } from '../types';
 import { useI18n } from '../i18n';
-import { formatSize, hostDirOf, joinPath, parentOf } from '../utils';
+import { formatSize, hostDirOf, isEditableArchiveVirtualPath, joinPath, parentOf } from '../utils';
 import MarkdownView from './Markdown';
 import { SaveAsDialog } from './dialogs';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -417,7 +417,11 @@ export default function Viewer({ state, onClose, onToast }: Props) {
   const isPdf = meta?.kind === 'pdf';
   const showPreview = isMarkdown && !edit && mdPreview && !isImage && !meta?.binary;
 
-  const editable = edit && !state.virtual && !meta?.binary && !isImage && !isPdf;
+  // Virtual entries inside an editable archive (zip/tar family, no nested
+  // archive on the way) can be edited; other virtual entries are read-only.
+  const virtualRO = state.virtual && !isEditableArchiveVirtualPath(state.path);
+
+  const editable = edit && !virtualRO && !meta?.binary && !isImage && !isPdf;
 
   // Reset per-file view state when switching files.
   useEffect(() => {
@@ -465,7 +469,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
           '&': { height: '100%' },
           '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)' },
         }),
-        readOnlyComp.current.of(EditorState.readOnly.of(!(edit && !state.virtual && !meta.binary))),
+        readOnlyComp.current.of(EditorState.readOnly.of(!(edit && !virtualRO && !meta.binary))),
         wrapComp.current.of([]),
         langComp.current.of([]),
         EditorView.updateListener.of((u) => {
@@ -626,7 +630,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     if (isImage || isPdf) {
       return;
     }
-    if (state.virtual) {
+    if (virtualRO) {
       onToast(t('toast.editArchiveDisabled'), 'error');
       return;
     }
@@ -636,7 +640,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     }
     setEdit((e) => !e);
     viewRef.current?.focus();
-  }, [isImage, isPdf, meta?.binary, onToast, state.virtual, t]);
+  }, [isImage, isPdf, meta?.binary, onToast, t, virtualRO]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const key = e.key;
@@ -723,7 +727,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
               ) : null}
             </>
           ) : null}
-          {state.virtual ? <span className="badge badge-accent">{t('viewer.badgeArchiveReadonly')}</span> : null}
+          {virtualRO ? <span className="badge badge-accent">{t('viewer.badgeArchiveReadonly')}</span> : null}
         </div>
         <div
           className="viewer-actions"

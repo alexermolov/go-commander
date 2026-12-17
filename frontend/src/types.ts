@@ -134,6 +134,32 @@ export interface ExtractRequest {
   folder: boolean;
 }
 
+// A real file/directory (or a virtual path inside another archive) added to
+// an archive under DestDir (an inner path; "" is the archive root).
+export interface ArchiveAdd {
+  source: string;
+  destDir: string;
+}
+
+// Edits applied to an existing archive: entries to delete, rename or create,
+// and sources to add. Zip and the tar family are editable; 7z/rar read-only.
+export interface ArchiveEditRequest {
+  opId: string;
+  archive: string;
+  deletes: string[];
+  renames: RenamePair[];
+  newDirs: string[];
+  adds: ArchiveAdd[];
+  mode: 'ask' | 'overwrite' | 'skip';
+}
+
+// Emitted when a password-protected archive (7z/rar) blocks a read operation
+// until the user answers through api.resolvePassword.
+export interface PasswordPromptEvent {
+  id: string;
+  name: string;
+}
+
 export interface RenamePair {
   old: string;
   new: string;

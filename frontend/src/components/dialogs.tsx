@@ -4,7 +4,17 @@ import { api, copyText, onCopyConflict, onCopyError, onDeleteError, onProgress }
 import type { CopyConflictEvent, NetLocation, PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
 import { handleModalKeyDown } from '../hooks/modalKeys';
-import { baseName, formatCount, formatDate, formatSize, isVirtualPath, joinPath, parentOf, uid } from '../utils';
+import {
+  baseName,
+  formatCount,
+  formatDate,
+  formatSize,
+  innerPathOf,
+  isVirtualPath,
+  joinPath,
+  parentOf,
+  uid,
+} from '../utils';
 
 // ---------------------------------------------------------------- Copy/Move
 
@@ -1155,6 +1165,421 @@ export function DeleteDialog({ targets, names, onClose, onDone, onToast }: Delet
               </button>
             </>
           )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// -------------------------------------------------------- Delete from archive
+
+interface ArchiveDeleteProps {
+  /** Real path of the archive the entries are deleted from. */
+  archive: string;
+  /** Full virtual paths of the entries to delete. */
+  targets: string[];
+  onClose: () => void;
+  onDone: () => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+// ArchiveDeleteDialog removes entries from an editable archive. The whole
+// archive is rewritten; 7z/rar hosts are rejected by the backend as read-only.
+export function ArchiveDeleteDialog({ archive, targets, onClose, onDone, onToast }: ArchiveDeleteProps) {
+  const { t } = useI18n();
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [error, setError] = useState('');
+  const opIdRef = useRef(uid());
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    confirmRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    return onProgress((p) => {
+      if (p.opId === opIdRef.current) {
+        setProgress(p);
+      }
+    });
+  }, []);
+
+  const doDelete = async () => {
+    setRunning(true);
+    setError('');
+    setProgress(null);
+    const res = await api.archiveEdit({
+      opId: opIdRef.current,
+      archive,
+      deletes: targets.map(innerPathOf),
+      renames: [],
+      newDirs: [],
+      adds: [],
+      mode: 'ask',
+    });
+    setRunning(false);
+    // Always resync the panels: the archive may have been rewritten before
+    // an error aborted the operation.
+    onDone();
+    if (res.ok) {
+      onToast(t('toast.opDone', { op: t('op.archiveEdit.title') }), 'info');
+      onClose();
+      return;
+    }
+    setError(res.error ?? t('dialog.deleteFailed'));
+  };
+
+  const pct = (() => {
+    if (!progress) {
+      return 0;
+    }
+    if (progress.total > 0) {
+      return Math.min(100, (progress.done / progress.total) * 100);
+    }
+    if (progress.totalFiles > 0) {
+      return Math.min(100, (progress.files / progress.totalFiles) * 100);
+    }
+    return 0;
+  })();
+
+  const names = targets.map((p) => baseName(p));
+
+  return (
+    <div className="modal-backdrop">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) =>
+          handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })
+        }
+      >
+        <header className="modal-header">
+          <span>{t('dialog.archiveDelete.title')}</span>
+          <button className="icon-btn" onClick={onClose} disabled={running} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body">
+          {running ? (
+            <div className="progress-box">
+              <div className="progress-line">
+                <Loader2 size={14} className="spin" />
+                <span>{t('dialog.deleting')}</span>
+              </div>
+              <div className="progress-bar">
+                <div className="progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="progress-meta">
+                <span>
+                  {progress
+                    ? t('dialog.filesProgress', {
+                        done: formatCount(progress.files),
+                        total: formatCount(progress.totalFiles),
+                      })
+                    : '…'}
+                </span>
+                <span>{progress?.total ? formatSize(progress.done) + ' / ' + formatSize(progress.total) : ''}</span>
+              </div>
+              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+            </div>
+          ) : (
+            <>
+              <div className="delete-list">
+                {names.slice(0, 8).map((n) => (
+                  <div key={n} className="delete-item">
+                    {n}
+                  </div>
+                ))}
+                {names.length > 8 ? (
+                  <div className="delete-item dim">{t('dialog.andMore', { n: formatCount(names.length - 8) })}</div>
+                ) : null}
+              </div>
+              <div className="danger-hint">{t('dialog.archiveDelete.hint', { name: baseName(archive) })}</div>
+            </>
+          )}
+          {error ? <div className="modal-error">{error}</div> : null}
+        </div>
+        <footer className="modal-footer">
+          <button
+            ref={confirmRef}
+            className="btn btn-danger"
+            disabled={running}
+            onClick={() => void doDelete()}
+          >
+            {running ? t('dialog.deleting') : t('dialog.archiveDelete.confirm')}
+          </button>
+          <button className="btn" onClick={onClose} disabled={running}>
+            {t('common.cancel')}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------- Add into archive
+
+interface ArchiveAddProps {
+  op: 'copy' | 'move';
+  /** Real path of the archive the sources are added to. */
+  archive: string;
+  /** Inner directory the sources are added under ("" is the archive root). */
+  destDir: string;
+  /** Full (possibly virtual) paths of the sources, for display and planning. */
+  sources: string[];
+  /** Cleanup after a successful move: removes the originals. */
+  afterMove?: () => Promise<void>;
+  onClose: () => void;
+  onDone: () => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+// ArchiveAddDialog copies (or moves, with afterMove cleanup) sources into a
+// directory inside an editable archive. Conflicts on existing entries are
+// resolved like archive creation: overwrite, skip or cancel.
+export function ArchiveAddDialog({
+  op,
+  archive,
+  destDir,
+  sources,
+  afterMove,
+  onClose,
+  onDone,
+  onToast,
+}: ArchiveAddProps) {
+  const { t, tn } = useI18n();
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const opIdRef = useRef(uid());
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return onProgress((p) => {
+      if (p.opId === opIdRef.current) {
+        setProgress(p);
+      }
+    });
+  }, []);
+
+  const run = async (mode: 'ask' | 'overwrite' | 'skip') => {
+    setRunning(true);
+    setError('');
+    setConflict(null);
+    setProgress(null);
+    const res = await api.archiveEdit({
+      opId: opIdRef.current,
+      archive,
+      deletes: [],
+      renames: [],
+      newDirs: [],
+      adds: sources.map((source) => ({ source, destDir })),
+      mode,
+    });
+    setRunning(false);
+    if (res.ok) {
+      if (op === 'move' && afterMove) {
+        await afterMove();
+      }
+      onToast(
+        t('toast.opDone', { op: op === 'move' ? t('op.move.title') : t('op.copy.title') }),
+        'info',
+      );
+      onDone();
+      onClose();
+      return;
+    }
+    if (res.conflict) {
+      setConflict(res.conflict);
+      return;
+    }
+    if (res.canceled) {
+      setError(t('dialog.canceled'));
+    } else {
+      setError(res.error ?? t('dialog.unknownError'));
+    }
+  };
+
+  const cancel = () => {
+    void api.cancel(opIdRef.current);
+  };
+
+  const pct = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
+  const title = op === 'copy' ? t('op.copy.title') : t('op.move.title');
+  const verb = op === 'copy' ? t('op.copy.verb') : t('op.move.verb');
+
+  return (
+    <div className="modal-backdrop">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose, canClose: !running })}
+      >
+        <header className="modal-header">
+          <span>{title}</span>
+          <button className="icon-btn" onClick={onClose} disabled={running} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body">
+          <div className="op-summary">
+            {sources.length === 1 ? (
+              <span className="op-source-name">{baseName(sources[0])}</span>
+            ) : (
+              <span className="op-source-name">{tn('dialog.objects', sources.length)}</span>
+            )}
+            <ArrowRight size={14} className="op-arrow" />
+            <FileArchive size={16} className="op-arrow" />
+          </div>
+          <label className="field">
+            <span>{t('dialog.archiveAdd.dest')}</span>
+            <input
+              value={destDir ? `${archive}\\${destDir.replace(/\//g, '\\')}` : archive}
+              readOnly
+              spellCheck={false}
+            />
+          </label>
+
+          {conflict ? (
+            <div className="conflict-box">
+              <AlertTriangle size={16} className="conflict-icon" />
+              <div>
+                <div>{t('dialog.fileExists')}</div>
+                <div className="conflict-path">{conflict}</div>
+              </div>
+            </div>
+          ) : null}
+
+          {running ? (
+            <div className="progress-box">
+              <div className="progress-line">
+                <Loader2 size={14} className="spin" />
+                <span>{t('dialog.running')}</span>
+              </div>
+              <div className="progress-bar">
+                <div className="progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="progress-meta">
+                <span>
+                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
+                </span>
+                <span>
+                  {progress
+                    ? t('dialog.filesProgress', {
+                        done: formatCount(progress.files),
+                        total: formatCount(progress.totalFiles),
+                      })
+                    : ''}
+                </span>
+              </div>
+              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+            </div>
+          ) : null}
+
+          {error ? <div className="modal-error">{error}</div> : null}
+        </div>
+        <footer className="modal-footer">
+          {running ? (
+            <button className="btn" onClick={cancel}>
+              {t('common.cancel')}
+            </button>
+          ) : (
+            <>
+              {conflict ? (
+                <button className="btn btn-primary" onClick={() => void run('overwrite')}>
+                  {t('dialog.overwrite')}
+                </button>
+              ) : (
+                <button className="btn btn-primary" onClick={() => void run('ask')}>
+                  {verb}
+                </button>
+              )}
+              {conflict ? (
+                <button className="btn" onClick={() => void run('skip')}>
+                  {t('dialog.skip')}
+                </button>
+              ) : null}
+              <button className="btn" onClick={onClose}>
+                {t('common.cancel')}
+              </button>
+            </>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// --------------------------------------------------------------- Password
+
+interface PasswordProps {
+  /** Archive file name to show in the prompt. */
+  name: string;
+  onSubmit: (password: string) => void;
+  onCancel: () => void;
+}
+
+// PasswordDialog answers an archive password prompt (7z/rar): the blocked
+// backend operation resumes once a password is submitted or is cancelled.
+export function PasswordDialog({ name, onSubmit, onCancel }: PasswordProps) {
+  const { t } = useI18n();
+  const [value, setValue] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const submit = () => {
+    if (!value) {
+      return; // an empty answer means cancel
+    }
+    onSubmit(value);
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div
+        ref={modalRef}
+        className="modal"
+        onKeyDown={(e) => handleModalKeyDown(e, modalRef.current, { onClose: onCancel })}
+      >
+        <header className="modal-header">
+          <span>{t('dialog.password.title')}</span>
+        </header>
+        <div className="modal-body">
+          <label className="field">
+            <span>{t('dialog.password.label', { name })}</span>
+            <input
+              ref={inputRef}
+              type="password"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  submit();
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onCancel();
+                }
+              }}
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+        </div>
+        <footer className="modal-footer">
+          <button className="btn btn-primary" onClick={submit} disabled={!value}>
+            {t('common.ok')}
+          </button>
+          <button className="btn" onClick={onCancel}>
+            {t('common.cancel')}
+          </button>
         </footer>
       </div>
     </div>

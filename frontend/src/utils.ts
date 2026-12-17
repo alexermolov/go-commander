@@ -153,6 +153,50 @@ export function innerPathOf(p: string): string {
   return '';
 }
 
+// Archives whose entries can be edited (the archive is rewritten in place):
+// the zip family and the tar family. 7z/rar are read-only (no pure-Go
+// writer), and single-file compression formats (.gz, .bz2, ...) have no
+// entry structure to edit.
+const EDITABLE_ARCHIVE_EXTS = [
+  '.zip', '.jar', '.war', '.apk',
+  '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tbz',
+  '.tar.xz', '.txz', '.tar.zst', '.tar.lz4', '.tar.lz', '.tar.sz', '.tar.s2',
+];
+
+export function isEditableArchiveName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return EDITABLE_ARCHIVE_EXTS.some((ext) => lower.endsWith(ext));
+}
+
+// isEditableArchiveVirtualPath reports whether entries at the virtual path
+// can be edited: the host archive must be an editable format and the path
+// must not traverse into a nested archive along the way (nested archives are
+// read-only). The archive root itself ("pack.zip\\") is editable.
+export function isEditableArchiveVirtualPath(p: string): boolean {
+  const archive = archiveFileOf(p);
+  if (!archive || !isEditableArchiveName(baseName(archive))) {
+    return false;
+  }
+  const inner = innerPathOf(p);
+  if (!inner) {
+    return true;
+  }
+  const comps = inner.split('/');
+  for (let i = 0; i < comps.length - 1; i++) {
+    if (isArchiveName(comps[i])) {
+      return false; // the path enters a nested archive
+    }
+  }
+  return true;
+}
+
+// joinInner joins inner archive path components with the "/" separator used
+// inside archives ("" is the archive root).
+export function joinInner(dir: string, name: string): string {
+  const d = dir.replace(/^[\\/]+/, '').replace(/[\\/]+$/, '');
+  return d ? `${d}/${name}` : name;
+}
+
 export function formatSize(bytes: number): string {
   if (bytes === 0) {
     return '0';

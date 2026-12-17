@@ -3,6 +3,8 @@
 // own async work and report back via callbacks.
 
 import {
+  ArchiveAddDialog,
+  ArchiveDeleteDialog,
   ArchiveDialog,
   BulkRenameDialog,
   CopyMoveDialog,
@@ -16,12 +18,23 @@ import type { BulkRenameEntry } from './dialogs';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import type { NetLocation, ViewerState } from '../types';
-import { baseName, joinPath } from '../utils';
+import {
+  archiveFileOf,
+  baseName,
+  innerPathOf,
+  isEditableArchiveVirtualPath,
+  isVirtualPath,
+  joinInner,
+  joinPath,
+  uid,
+} from '../utils';
 
 export type Dialog =
   | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string; autoStart?: boolean; onDone?: () => void }
   | { kind: 'extract'; sources: string[]; dest: string; folder: boolean }
   | { kind: 'archive'; sources: string[]; dest: string }
+  | { kind: 'archiveadd'; op: 'copy' | 'move'; archive: string; destDir: string; sources: string[]; afterMove?: () => Promise<void> }
+  | { kind: 'archivedelete'; archive: string; targets: string[] }
   | { kind: 'mkdir'; base: string }
   | { kind: 'newfile'; base: string }
   | { kind: 'rename'; base: string; source: string }
@@ -61,6 +74,29 @@ export default function DialogHost({
 
   const onCreateFolder = async (value: string) => {
     const target = joinPath(dir, value);
+    if (isVirtualPath(dir)) {
+      // A folder inside an editable archive is created by rewriting it.
+      if (!isEditableArchiveVirtualPath(dir)) {
+        onToast(t('toast.cannotCreateFolderInArchive'), 'error');
+        return;
+      }
+      const res = await api.archiveEdit({
+        opId: uid(),
+        archive: archiveFileOf(dir)!,
+        deletes: [],
+        renames: [],
+        newDirs: [joinInner(innerPathOf(dir), value)],
+        adds: [],
+        mode: 'ask',
+      });
+      if (!res.ok) {
+        onToast(res.error ?? t('toast.mkdirFailed'), 'error');
+        return;
+      }
+      onClose();
+      onRefreshBoth();
+      return;
+    }
     const res = await api.mkdir(target);
     if (!res.ok) {
       onToast(res.error ?? t('toast.mkdirFailed'), 'error');
@@ -71,6 +107,26 @@ export default function DialogHost({
 
   const onCreateFile = async (value: string) => {
     const target = joinPath(dir, value);
+    if (isVirtualPath(dir)) {
+      // An empty entry inside an editable archive is created via Viewer.Write.
+      if (!isEditableArchiveVirtualPath(dir)) {
+        onToast(t('toast.cannotCreateFileInArchive'), 'error');
+        return;
+      }
+      if (await api.exists(target)) {
+        onToast(t('toast.fileExists'), 'error');
+        return;
+      }
+      const err = await api.write(target, '');
+      if (err) {
+        onToast(err, 'error');
+        return;
+      }
+      onClose();
+      onRefreshBoth();
+      onOpenViewer({ path: target, name: baseName(target), edit: true, virtual: true });
+      return;
+    }
     if (await api.exists(target)) {
       onToast(t('toast.fileExists'), 'error');
       return;
@@ -92,6 +148,29 @@ export default function DialogHost({
     const target = joinPath(dir, value);
     if (target === dialog.source) {
       onClose();
+      return;
+    }
+    if (isVirtualPath(dialog.source)) {
+      // A rename inside an editable archive is applied by rewriting it.
+      if (!isEditableArchiveVirtualPath(dialog.source) || !isEditableArchiveVirtualPath(target)) {
+        onToast(t('toast.cannotRenameInArchive'), 'error');
+        return;
+      }
+      const res = await api.archiveEdit({
+        opId: uid(),
+        archive: archiveFileOf(dialog.source)!,
+        deletes: [],
+        renames: [{ old: innerPathOf(dialog.source), new: innerPathOf(target) }],
+        newDirs: [],
+        adds: [],
+        mode: 'ask',
+      });
+      if (!res.ok) {
+        onToast(res.error ?? res.conflict ?? t('toast.renameFailed'), 'error');
+        return;
+      }
+      onClose();
+      onRefreshBoth();
       return;
     }
     const res = await api.rename(dialog.source, target);
@@ -137,6 +216,29 @@ export default function DialogHost({
           initialPath={dialog.dest}
           onClose={onClose}
           onDone={onRefresh}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'archiveadd' ? (
+        <ArchiveAddDialog
+          op={dialog.op}
+          archive={dialog.archive}
+          destDir={dialog.destDir}
+          sources={dialog.sources}
+          afterMove={dialog.afterMove}
+          onClose={onClose}
+          onDone={onRefreshBoth}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'archivedelete' ? (
+        <ArchiveDeleteDialog
+          archive={dialog.archive}
+          targets={dialog.targets}
+          onClose={onClose}
+          onDone={onRefreshBoth}
           onToast={onToast}
         />
       ) : null}
