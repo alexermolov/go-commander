@@ -9,21 +9,27 @@ import (
 	gopty "github.com/aymanbagabas/go-pty"
 )
 
-// Terminal is the bound service running an embedded shell in a pseudo-terminal.
-// Output is streamed to the UI through "term:output" events as base64 chunks so
-// arbitrary bytes survive the JSON transport; the end of a session is signalled
-// by "term:exit".
+// Terminal is the bound service running embedded shells in pseudo-terminals.
+// It keeps one session per file panel, each identified by a session id, so the
+// left and right panels can host independent shells at the same time. Output is
+// streamed to the UI through "term:output" events tagged with the session id as
+// base64 chunks so arbitrary bytes survive the JSON transport; the end of a
+// session is signalled by "term:exit".
 type Terminal struct {
 	service
 
-	mu      sync.Mutex
-	pty     gopty.Pty
-	cmd     *gopty.Cmd
-	seq     uint64
-	current uint64 // session that owns output events; 0 when idle
+	mu       sync.Mutex
+	sessions map[uint64]*terminalSession
+	seq      uint64 // last handed out session id
 
 	// emitFn overrides event delivery (used by tests to capture output).
 	emitFn func(name string, payload any)
+}
+
+// terminalSession is a single running shell plus the pty it talks through.
+type terminalSession struct {
+	pty gopty.Pty
+	cmd *gopty.Cmd
 }
 
 // closeOncePty wraps a gopty.Pty so that Close() is safe to call multiple
@@ -70,11 +76,10 @@ func (s *Terminal) emit(name string, payload any) {
 	s.service.emit(name, payload)
 }
 
-// Start (re)starts the shell in dir with the given window size. An existing
-// session is stopped first.
+// Start launches a new shell in dir with the given window size and returns its
+// session id. Existing sessions are left untouched so several panels can each
+// run their own shell.
 func (s *Terminal) Start(dir string, cols, rows int) TerminalStartResult {
-	s.Stop()
-
 	dir = s.resolveDir(dir)
 	name, args := shellCommand()
 
@@ -98,11 +103,12 @@ func (s *Terminal) Start(dir string, cols, rows int) TerminalStartResult {
 	}
 
 	s.mu.Lock()
-	s.pty = wrapped
-	s.cmd = cmd
+	if s.sessions == nil {
+		s.sessions = make(map[uint64]*terminalSession)
+	}
 	s.seq++
 	id := s.seq
-	s.current = id
+	s.sessions[id] = &terminalSession{pty: wrapped, cmd: cmd}
 	s.mu.Unlock()
 
 	go s.readLoop(id, wrapped)
@@ -117,53 +123,73 @@ func (s *Terminal) Start(dir string, cols, rows int) TerminalStartResult {
 	return TerminalStartResult{SessionID: id, Shell: filepath.Base(name), Dir: dir}
 }
 
-// Write sends keyboard input to the running shell.
-func (s *Terminal) Write(data string) bool {
+// session returns the pty of a live session, or nil.
+func (s *Terminal) session(id uint64) *terminalSession {
 	s.mu.Lock()
-	p := s.pty
-	s.mu.Unlock()
-	if p == nil || data == "" {
+	defer s.mu.Unlock()
+	return s.sessions[id]
+}
+
+// Write sends keyboard input to the shell of the given session.
+func (s *Terminal) Write(sessionID uint64, data string) bool {
+	sess := s.session(sessionID)
+	if sess == nil || data == "" {
 		return false
 	}
-	_, err := p.Write([]byte(data))
+	_, err := sess.pty.Write([]byte(data))
 	return err == nil
 }
 
-// Resize changes the terminal window size.
-func (s *Terminal) Resize(cols, rows int) bool {
-	s.mu.Lock()
-	p := s.pty
-	s.mu.Unlock()
-	if p == nil {
+// Resize changes the terminal window size of the given session.
+func (s *Terminal) Resize(sessionID uint64, cols, rows int) bool {
+	sess := s.session(sessionID)
+	if sess == nil {
 		return false
 	}
-	return p.Resize(clamp(cols, termMinCols, termMaxCols), clamp(rows, termMinRows, termMaxRows)) == nil
+	return sess.pty.Resize(clamp(cols, termMinCols, termMaxCols), clamp(rows, termMinRows, termMaxRows)) == nil
 }
 
-// Stop terminates the running shell, if any. It reports whether a session was
-// running.
-func (s *Terminal) Stop() bool {
+// Stop terminates the shell of the given session, if running. It reports
+// whether a session was running.
+func (s *Terminal) Stop(sessionID uint64) bool {
 	s.mu.Lock()
-	p, cmd := s.pty, s.cmd
-	s.pty, s.cmd = nil, nil
-	s.current = 0
+	sess := s.sessions[sessionID]
+	delete(s.sessions, sessionID)
 	s.mu.Unlock()
 
-	if p == nil {
+	if sess == nil {
 		return false
 	}
-	_ = p.Close()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
+	closeSession(sess)
 	return true
 }
 
-// IsRunning reports whether a shell session is alive.
+// StopAll terminates every running shell and reports whether any was running.
+func (s *Terminal) StopAll() bool {
+	s.mu.Lock()
+	sessions := s.sessions
+	s.sessions = nil
+	s.mu.Unlock()
+
+	for _, sess := range sessions {
+		closeSession(sess)
+	}
+	return len(sessions) > 0
+}
+
+// IsRunning reports whether any shell session is alive.
 func (s *Terminal) IsRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pty != nil
+	return len(s.sessions) > 0
+}
+
+// closeSession closes the pty and kills the process backing a session.
+func closeSession(sess *terminalSession) {
+	_ = sess.pty.Close()
+	if sess.cmd != nil && sess.cmd.Process != nil {
+		_ = sess.cmd.Process.Kill()
+	}
 }
 
 func (s *Terminal) readLoop(id uint64, p gopty.Pty) {
@@ -178,9 +204,7 @@ func (s *Terminal) readLoop(id uint64, p gopty.Pty) {
 		}
 		if err != nil {
 			s.mu.Lock()
-			if s.current == id {
-				s.pty, s.cmd, s.current = nil, nil, 0
-			}
+			delete(s.sessions, id)
 			s.mu.Unlock()
 			s.emit("term:exit", TerminalExit{SessionID: id, Error: errText(err)})
 			return

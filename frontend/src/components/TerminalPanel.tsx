@@ -68,6 +68,7 @@ export default function TerminalPanel({ open, cwd, restartTick, onClose, onToast
   const fitRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef(0);
   const sessionDirRef = useRef('');
+  const startingRef = useRef(false);
   const pendingRef = useRef<TerminalOutput[]>([]);
   const cwdRef = useRef(cwd);
   const toastRef = useRef(onToast);
@@ -85,10 +86,12 @@ export default function TerminalPanel({ open, cwd, restartTick, onClose, onToast
     if (!term) {
       return;
     }
-    if (out.sessionId === sessionRef.current) {
+    if (out.sessionId === sessionRef.current && sessionRef.current !== 0) {
       term.write(decodeBase64(out.data));
-    } else if (out.sessionId > sessionRef.current) {
+    } else if (startingRef.current) {
       // Output can arrive before Start() returns; keep it until the id is known.
+      // Buffering only happens during the start window so chunks belonging to
+      // another panel's session are not accumulated forever.
       pendingRef.current.push(out);
     }
   }, []);
@@ -119,7 +122,10 @@ export default function TerminalPanel({ open, cwd, restartTick, onClose, onToast
     fitRef.current = fit;
 
     term.onData((data) => {
-      void api.termWrite(data).catch(() => undefined);
+      if (sessionRef.current === 0) {
+        return;
+      }
+      void api.termWrite(sessionRef.current, data).catch(() => undefined);
     });
 
     // Ctrl+` belongs to the app (it toggles the panel), so xterm must not
@@ -171,10 +177,14 @@ export default function TerminalPanel({ open, cwd, restartTick, onClose, onToast
 
   useEffect(() => {
     return () => {
+      const id = sessionRef.current;
+      sessionRef.current = 0;
       termRef.current?.dispose();
       termRef.current = null;
       fitRef.current = null;
-      void api.termStop().catch(() => undefined);
+      if (id !== 0) {
+        void api.termStop(id).catch(() => undefined);
+      }
     };
   }, []);
 
@@ -187,15 +197,26 @@ export default function TerminalPanel({ open, cwd, restartTick, onClose, onToast
     fit.fit();
     const cols = term.cols || 80;
     const rows = term.rows || 24;
+    // Backend.Start no longer stops the previous shell, so retire this panel's
+    // old session before opening a new one (restart / "terminal here").
+    if (sessionRef.current !== 0) {
+      const old = sessionRef.current;
+      sessionRef.current = 0;
+      void api.termStop(old).catch(() => undefined);
+    }
     pendingRef.current = [];
+    startingRef.current = true;
     let res;
     try {
       res = await api.termStart(dir, cols, rows);
     } catch (err) {
+      startingRef.current = false;
       toastRef.current(String(err), 'error');
       return;
     }
+    startingRef.current = false;
     if (res.error) {
+      pendingRef.current = [];
       toastRef.current(res.error, 'error');
       return;
     }
@@ -262,7 +283,7 @@ export default function TerminalPanel({ open, cwd, restartTick, onClose, onToast
       }
       fit.fit();
       if (sessionRef.current !== 0) {
-        void api.termResize(term.cols, term.rows).catch(() => undefined);
+        void api.termResize(sessionRef.current, term.cols, term.rows).catch(() => undefined);
       }
     };
     const observer = new ResizeObserver(() => {

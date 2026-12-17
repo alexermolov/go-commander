@@ -117,10 +117,12 @@ export const api = {
 
   termStart: (dir: string, cols: number, rows: number) =>
     bindings().Terminal.Start(dir, cols, rows) as Promise<TerminalStartResult>,
-  termWrite: (data: string) => bindings().Terminal.Write(data) as Promise<boolean>,
-  termResize: (cols: number, rows: number) =>
-    bindings().Terminal.Resize(cols, rows) as Promise<boolean>,
-  termStop: () => bindings().Terminal.Stop() as Promise<boolean>,
+  termWrite: (sessionId: number, data: string) =>
+    bindings().Terminal.Write(sessionId, data) as Promise<boolean>,
+  termResize: (sessionId: number, cols: number, rows: number) =>
+    bindings().Terminal.Resize(sessionId, cols, rows) as Promise<boolean>,
+  termStop: (sessionId: number) => bindings().Terminal.Stop(sessionId) as Promise<boolean>,
+  termStopAll: () => bindings().Terminal.StopAll() as Promise<boolean>,
 };
 
 // copyText puts text on the system clipboard, preferring the Wails runtime and

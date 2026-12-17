@@ -36,6 +36,7 @@ func (a *App) Startup(ctx context.Context) {
 // Shutdown is called by Wails when the application is closing.
 func (a *App) Shutdown(ctx context.Context) {
 	a.FS.close()
+	a.Terminal.StopAll()
 }
 
 // Bindings returns the services to register with options.App.Bind.

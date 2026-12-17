@@ -44,17 +44,17 @@ func TestTerminalSession(t *testing.T) {
 	if res.Dir != dir {
 		t.Fatalf("Start dir = %q, want %q", res.Dir, dir)
 	}
-	defer term.Stop()
+	defer term.Stop(res.SessionID)
 
 	if !term.IsRunning() {
 		t.Fatal("IsRunning is false right after Start")
 	}
-	if !term.Resize(120, 40) {
+	if !term.Resize(res.SessionID, 120, 40) {
 		t.Fatal("Resize failed")
 	}
 
 	marker := "zcommander-terminal-check-9471"
-	if !term.Write("echo " + marker + "\r\n") {
+	if !term.Write(res.SessionID, "echo "+marker+"\r\n") {
 		t.Fatal("Write failed")
 	}
 
@@ -73,8 +73,40 @@ func TestTerminalSession(t *testing.T) {
 	}
 }
 
-// TestTerminalStartFallsBackToHome verifies that a missing directory does not
-// prevent the shell from starting.
+// TestTerminalMultipleSessions verifies that starting a second shell does not
+// tear down the first one, so each file panel can own its own terminal.
+func TestTerminalMultipleSessions(t *testing.T) {
+	dir := t.TempDir()
+	term := &Terminal{}
+	term.emitFn = func(string, any) {}
+
+	first := term.Start(dir, 80, 24)
+	if first.Error != "" {
+		t.Fatalf("first Start failed: %s", first.Error)
+	}
+	second := term.Start(dir, 80, 24)
+	if second.Error != "" {
+		t.Fatalf("second Start failed: %s", second.Error)
+	}
+	if first.SessionID == second.SessionID {
+		t.Fatalf("both sessions share id %d", first.SessionID)
+	}
+	defer term.StopAll()
+
+	if !term.IsRunning() {
+		t.Fatal("no session running after two Starts")
+	}
+	if !term.Stop(first.SessionID) {
+		t.Fatal("stopping the first session reported nothing to stop")
+	}
+	// The second session must survive stopping the first.
+	if !term.IsRunning() {
+		t.Fatal("stopping the first session also ended the second")
+	}
+	if !term.Write(second.SessionID, "\r\n") {
+		t.Fatal("writing to the surviving session failed")
+	}
+}
 func TestTerminalStartFallsBackToHome(t *testing.T) {
 	term := &Terminal{}
 	term.emitFn = func(string, any) {}
@@ -83,7 +115,7 @@ func TestTerminalStartFallsBackToHome(t *testing.T) {
 	if res.Error != "" {
 		t.Fatalf("Start failed: %s", res.Error)
 	}
-	defer term.Stop()
+	defer term.Stop(res.SessionID)
 
 	home, err := os.UserHomeDir()
 	if err != nil {

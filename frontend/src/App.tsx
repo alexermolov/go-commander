@@ -80,8 +80,14 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
   const [finderFocus, setFinderFocus] = useState(0);
-  const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalTick, setTerminalTick] = useState(0);
+  const [terminalOpen, setTerminalOpen] = useState<Record<Side, boolean>>({
+    left: false,
+    right: false,
+  });
+  const [terminalTick, setTerminalTick] = useState<Record<Side, number>>({
+    left: 0,
+    right: 0,
+  });
   const [booted, setBooted] = useState(false);
   const [pathEditTick, setPathEditTick] = useState(0);
   const [toasts, addToast] = useToastState();
@@ -1017,23 +1023,24 @@ export default function App() {
     [panels],
   );
 
-  const closeTerminal = useCallback(() => {
-    setTerminalOpen(false);
-    focusPanelBody(side);
-  }, [side]);
+  const closeTerminal = useCallback((s: Side) => {
+    setTerminalOpen((prev) => (prev[s] ? { ...prev, [s]: false } : prev));
+    focusPanelBody(s);
+  }, []);
 
   const toggleTerminal = useCallback(() => {
-    if (terminalOpen) {
-      closeTerminal();
+    if (terminalOpen[side]) {
+      setTerminalOpen((prev) => ({ ...prev, [side]: false }));
+      focusPanelBody(side);
     } else {
-      setTerminalOpen(true);
+      setTerminalOpen((prev) => ({ ...prev, [side]: true }));
     }
-  }, [closeTerminal, terminalOpen]);
+  }, [side, terminalOpen]);
 
   const terminalHere = useCallback(() => {
-    setTerminalTick((x) => x + 1);
-    setTerminalOpen(true);
-  }, []);
+    setTerminalTick((prev) => ({ ...prev, [side]: prev[side] + 1 }));
+    setTerminalOpen((prev) => ({ ...prev, [side]: true }));
+  }, [side]);
 
   // -------------------------------------------------------- keyboard core
 
@@ -1043,7 +1050,7 @@ export default function App() {
     overlayOpen: Boolean(
       viewer || diff || dialog || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
     ),
-    terminalOpen,
+    terminalOpen: terminalOpen.left || terminalOpen.right,
     side,
     otherSide,
     panels,
@@ -1321,22 +1328,24 @@ export default function App() {
     setNewItemHours: startSetNewItemHours,
   };
 
-  const commands = buildCommands(t, { lang, theme, terminalOpen }, commandActions);
+  const commands = buildCommands(t, { lang, theme, terminalOpen: terminalOpen[side] }, commandActions);
 
   return (
     <div className="app">
       <main className="panels">
-        {renderPanel('left')}
-        {renderPanel('right')}
+        {(['left', 'right'] as Side[]).map((s) => (
+          <div className="panel-col" key={s}>
+            {renderPanel(s)}
+            <TerminalPanel
+              open={terminalOpen[s]}
+              cwd={cursorDir(s)}
+              restartTick={terminalTick[s]}
+              onClose={() => closeTerminal(s)}
+              onToast={addToast}
+            />
+          </div>
+        ))}
       </main>
-
-      <TerminalPanel
-        open={terminalOpen}
-        cwd={cursorDir(side)}
-        restartTick={terminalTick}
-        onClose={closeTerminal}
-        onToast={addToast}
-      />
 
       <HotkeyBar onOpenCommands={openCommands} />
 
