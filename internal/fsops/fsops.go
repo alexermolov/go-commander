@@ -6,7 +6,7 @@
 //
 //	fsops.go    – core types (Progress, errors, Manager, cancellation)
 //	plan.go     – source enumeration shared by copy and archive
-//	copy.go     – copy/move execution and progress accounting
+//	copy.go     – copy/move execution, progress and error-skip handling
 //	delete.go   – deletion (recycle bin or permanent) with skip handling
 //	archive.go  – packing sources into a new archive
 //	extract.go  – unpacking archives (reuses the copy pipeline)

@@ -15,7 +15,7 @@ type Ops struct {
 	mgr *fsops.Manager
 
 	mu      sync.Mutex
-	pending map[string]chan string // opID -> channel awaiting a delete decision
+	pending map[string]chan string // opID -> channel awaiting an error decision
 }
 
 // NewOps creates the operations service.
@@ -59,16 +59,23 @@ func resultFromErr(err error) OpResult {
 	return OpResult{Error: err.Error()}
 }
 
-// Run executes a copy or move operation.
+// Run executes a copy or move operation. When a file cannot be copied (for
+// example it is locked), the UI is asked whether to skip it via the
+// "op:copyError" event and Ops.ResolveCopyError.
 func (s *Ops) Run(req RunRequest) OpResult {
-	err := s.mgr.Run(fsops.CopyOptions{
+	skipped, err := s.mgr.Run(fsops.CopyOptions{
 		OpID:    req.OpID,
 		Op:      req.Op,
 		Sources: req.Sources,
 		DestDir: req.DestDir,
 		Mode:    req.Mode,
+		OnError: func(ctx context.Context, path string, err error) fsops.CopyChoice {
+			return s.promptCopyError(ctx, req.OpID, path, err)
+		},
 	})
-	return resultFromErr(err)
+	res := resultFromErr(err)
+	res.Skipped = skipped
+	return res
 }
 
 // Cancel cancels a running operation.
@@ -107,12 +114,19 @@ type DeleteErrorEvent struct {
 	Error string `json:"error"`
 }
 
-// promptDeleteError emits a delete-error event and blocks until the frontend
-// responds through ResolveDeleteError. It aborts when there is no UI or the
-// operation is cancelled.
-func (s *Ops) promptDeleteError(ctx context.Context, opID, path string, err error) fsops.DeleteChoice {
+// CopyErrorEvent is emitted when a file cannot be copied or moved.
+type CopyErrorEvent struct {
+	OpID  string `json:"opId"`
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// promptBlocking emits event and blocks until the frontend responds through
+// resolvePending. It returns "" when there is no UI, the operation is cancelled
+// or the user chose to abort.
+func (s *Ops) promptBlocking(ctx context.Context, event, opID string, payload any) string {
 	if s.ctx == nil || opID == "" {
-		return fsops.DeleteAbort
+		return ""
 	}
 	ch := make(chan string, 1)
 	s.mu.Lock()
@@ -123,30 +137,56 @@ func (s *Ops) promptDeleteError(ctx context.Context, opID, path string, err erro
 		delete(s.pending, opID)
 		s.mu.Unlock()
 	}()
-	s.emit("op:deleteError", DeleteErrorEvent{
+	s.emit(event, payload)
+	select {
+	case choice := <-ch:
+		return choice
+	case <-ctx.Done():
+		return ""
+	}
+}
+
+// promptDeleteError emits a delete-error event and blocks until the frontend
+// responds through ResolveDeleteError. It aborts when there is no UI or the
+// operation is cancelled.
+func (s *Ops) promptDeleteError(ctx context.Context, opID, path string, err error) fsops.DeleteChoice {
+	choice := s.promptBlocking(ctx, "op:deleteError", opID, DeleteErrorEvent{
 		OpID:  opID,
 		Path:  path,
 		Error: err.Error(),
 	})
-	select {
-	case choice := <-ch:
-		switch choice {
-		case "skip":
-			return fsops.DeleteSkip
-		case "skipall":
-			return fsops.DeleteSkipAll
-		default:
-			return fsops.DeleteAbort
-		}
-	case <-ctx.Done():
+	switch choice {
+	case "skip":
+		return fsops.DeleteSkip
+	case "skipall":
+		return fsops.DeleteSkipAll
+	default:
 		return fsops.DeleteAbort
 	}
 }
 
-// ResolveDeleteError delivers the user's decision for a running delete. choice
-// is "skip", "skipall" or "cancel". It reports whether a pending prompt was
-// waiting.
-func (s *Ops) ResolveDeleteError(opID, choice string) bool {
+// promptCopyError emits a copy-error event and blocks until the frontend
+// responds through ResolveCopyError. It aborts when there is no UI or the
+// operation is cancelled.
+func (s *Ops) promptCopyError(ctx context.Context, opID, path string, err error) fsops.CopyChoice {
+	choice := s.promptBlocking(ctx, "op:copyError", opID, CopyErrorEvent{
+		OpID:  opID,
+		Path:  path,
+		Error: err.Error(),
+	})
+	switch choice {
+	case "skip":
+		return fsops.CopySkip
+	case "skipall":
+		return fsops.CopySkipAll
+	default:
+		return fsops.CopyAbort
+	}
+}
+
+// resolvePending delivers the user's decision for a running operation. It
+// reports whether a pending prompt was waiting.
+func (s *Ops) resolvePending(opID, choice string) bool {
 	s.mu.Lock()
 	ch, ok := s.pending[opID]
 	s.mu.Unlock()
@@ -159,6 +199,20 @@ func (s *Ops) ResolveDeleteError(opID, choice string) bool {
 	default:
 		return false
 	}
+}
+
+// ResolveDeleteError delivers the user's decision for a running delete. choice
+// is "skip", "skipall" or "cancel". It reports whether a pending prompt was
+// waiting.
+func (s *Ops) ResolveDeleteError(opID, choice string) bool {
+	return s.resolvePending(opID, choice)
+}
+
+// ResolveCopyError delivers the user's decision for a running copy/move. choice
+// is "skip", "skipall" or "cancel". It reports whether a pending prompt was
+// waiting.
+func (s *Ops) ResolveCopyError(opID, choice string) bool {
+	return s.resolvePending(opID, choice)
 }
 
 // Mkdir creates a directory.

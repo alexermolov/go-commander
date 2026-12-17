@@ -79,6 +79,12 @@ export interface DeleteErrorEvent {
   error: string;
 }
 
+export interface CopyErrorEvent {
+  opId: string;
+  path: string;
+  error: string;
+}
+
 export interface RunRequest {
   opId: string;
   op: 'copy' | 'move';

@@ -38,7 +38,7 @@ func TestCopyFile(t *testing.T) {
 	os.MkdirAll(dstDir, 0o755)
 
 	m, events := newManager(t)
-	err := m.Run(CopyOptions{OpID: "op1", Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "ask"})
+	_, err := m.Run(CopyOptions{OpID: "op1", Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "ask"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,22 +51,83 @@ func TestCopyFile(t *testing.T) {
 	}
 }
 
-func TestCopyTree(t *testing.T) {
+func TestCopySkipOnError(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "proj")
 	writeFile(t, filepath.Join(src, "a.txt"), "A")
-	writeFile(t, filepath.Join(src, "sub", "b.txt"), "B")
+	writeFile(t, filepath.Join(src, "b.txt"), "B")
 	dstDir := filepath.Join(root, "dst")
+	// A directory occupying the target name makes copying a.txt fail, which
+	// stands in for a locked file.
+	if err := os.MkdirAll(filepath.Join(dstDir, "proj", "a.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := newManager(t)
+	var prompted []string
+	skipped, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnError: func(_ context.Context, path string, _ error) CopyChoice {
+			prompted = append(prompted, path)
+			return CopySkip
+		},
+	})
+	if err != nil {
+		t.Fatalf("skip should not fail the operation: %v", err)
+	}
+	if len(prompted) != 1 {
+		t.Fatalf("prompted = %v, want one failure", prompted)
+	}
+	if len(skipped) != 1 {
+		t.Fatalf("skipped = %v, want one path", skipped)
+	}
+	// The healthy sibling is still copied.
+	if data, err := os.ReadFile(filepath.Join(dstDir, "proj", "b.txt")); err != nil || string(data) != "B" {
+		t.Fatalf("b.txt = %q, err = %v", data, err)
+	}
+}
+
+func TestCopyAbortOnError(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "a.txt"), "A")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.MkdirAll(filepath.Join(dstDir, "proj", "a.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{
+		Op:      "copy",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnError: func(context.Context, string, error) CopyChoice { return CopyAbort },
+	})
+	if err == nil {
+		t.Fatal("abort should surface the error")
+	}
+}
+
+func TestMoveFile(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, src, "x")
 	os.MkdirAll(dstDir, 0o755)
 
 	m, _ := newManager(t)
-	if err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir}); err != nil {
+	if _, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir}); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"proj/a.txt", "proj/sub/b.txt"} {
-		if _, err := os.Stat(filepath.Join(dstDir, filepath.FromSlash(rel))); err != nil {
-			t.Errorf("missing %s: %v", rel, err)
-		}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Error("source still exists")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dstDir, "a.txt")); string(data) != "x" {
+		t.Error("target content wrong")
 	}
 }
 
@@ -78,7 +139,7 @@ func TestCopyConflictAsk(t *testing.T) {
 	writeFile(t, filepath.Join(dstDir, "a.txt"), "old")
 
 	m, _ := newManager(t)
-	err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "ask"})
+	_, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "ask"})
 	var conflict *ConflictError
 	if err == nil || !asConflict(err, &conflict) {
 		t.Fatalf("expected ConflictError, got %v", err)
@@ -105,7 +166,7 @@ func TestCopyConflictOverwriteAndSkip(t *testing.T) {
 	writeFile(t, filepath.Join(dstDir, "a.txt"), "old")
 
 	m, _ := newManager(t)
-	if err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "skip"}); err != nil {
+	if _, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "skip"}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(dstDir, "a.txt"))
@@ -113,7 +174,7 @@ func TestCopyConflictOverwriteAndSkip(t *testing.T) {
 		t.Errorf("skip mode modified target: %q", data)
 	}
 
-	if err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
+	if _, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(filepath.Join(dstDir, "a.txt"))
@@ -122,28 +183,9 @@ func TestCopyConflictOverwriteAndSkip(t *testing.T) {
 	}
 }
 
-func TestMoveFile(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "a.txt")
-	dstDir := filepath.Join(root, "dst")
-	writeFile(t, src, "x")
-	os.MkdirAll(dstDir, 0o755)
-
-	m, _ := newManager(t)
-	if err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(src); !os.IsNotExist(err) {
-		t.Error("source still exists")
-	}
-	if data, _ := os.ReadFile(filepath.Join(dstDir, "a.txt")); string(data) != "x" {
-		t.Error("target content wrong")
-	}
-}
-
 func TestMoveRefusesVirtual(t *testing.T) {
 	m, _ := newManager(t)
-	err := m.Run(CopyOptions{Op: "move", Sources: []string{`C:\x\a.zip\inner.txt`}, DestDir: t.TempDir()})
+	_, err := m.Run(CopyOptions{Op: "move", Sources: []string{`C:\x\a.zip\inner.txt`}, DestDir: t.TempDir()})
 	if err != ErrVirtual {
 		t.Fatalf("err = %v, want ErrVirtual", err)
 	}
@@ -175,7 +217,7 @@ func TestCopyFromArchive(t *testing.T) {
 	m, _ := newManager(t)
 
 	// Extract a single file from the archive.
-	if err := m.Run(CopyOptions{Op: "copy", Sources: []string{pack + `\docs\b.txt`}, DestDir: dstDir}); err != nil {
+	if _, err := m.Run(CopyOptions{Op: "copy", Sources: []string{pack + `\docs\b.txt`}, DestDir: dstDir}); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dstDir, "b.txt")); err != nil || string(data) != "B" {
@@ -183,7 +225,7 @@ func TestCopyFromArchive(t *testing.T) {
 	}
 
 	// Extract a directory subtree from the archive.
-	if err := m.Run(CopyOptions{Op: "copy", Sources: []string{pack + `\docs`}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
+	if _, err := m.Run(CopyOptions{Op: "copy", Sources: []string{pack + `\docs`}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dstDir, "docs", "b.txt")); err != nil || string(data) != "B" {

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Copy, FileArchive, Loader2, X } from 'lucide-react';
-import { api, copyText, onDeleteError, onProgress } from '../api';
+import { api, copyText, onCopyError, onDeleteError, onProgress } from '../api';
 import type { PathInfo, Progress } from '../types';
 import { useI18n } from '../i18n';
 import { baseName, formatCount, formatDate, formatSize, joinPath, parentOf, uid } from '../utils';
@@ -23,6 +23,7 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
   const [progress, setProgress] = useState<Progress | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [failed, setFailed] = useState<{ path: string; error: string } | null>(null);
   const opIdRef = useRef(uid());
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -38,6 +39,21 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
       }
     });
   }, []);
+
+  // A locked file does not abort the operation; the user is asked whether to
+  // skip it while the copy/move keeps running.
+  useEffect(() => {
+    return onCopyError((e) => {
+      if (e.opId === opIdRef.current) {
+        setFailed({ path: e.path, error: e.error });
+      }
+    });
+  }, []);
+
+  const decide = (choice: 'skip' | 'skipall' | 'cancel') => {
+    setFailed(null);
+    void api.resolveCopyError(opIdRef.current, choice);
+  };
 
   const title = op === 'copy' ? t('op.copy.title') : t('op.move.title');
   const verb = op === 'copy' ? t('op.copy.verb') : t('op.move.verb');
@@ -58,8 +74,13 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
       destDir: dest.trim(),
       mode,
     });
+    setFailed(null);
     if (res.ok) {
-      onToast(t('toast.opDone', { op: title }), 'info');
+      if (res.skipped && res.skipped.length > 0) {
+        onToast(t('toast.opDoneSkipped', { op: title, n: formatCount(res.skipped.length) }), 'info');
+      } else {
+        onToast(t('toast.opDone', { op: title }), 'info');
+      }
       onDone();
       onClose();
       return;
@@ -153,13 +174,35 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
                 </span>
               </div>
               {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+              {failed ? (
+                <div className="conflict-box">
+                  <AlertTriangle size={16} className="conflict-icon" />
+                  <div>
+                    <div>{t('dialog.copySkipPrompt')}</div>
+                    <div className="conflict-path">{failed.path}</div>
+                    <div className="conflict-path dim">{failed.error}</div>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {error ? <div className="modal-error">{error}</div> : null}
         </div>
         <footer className="modal-footer">
-          {phase === 'running' ? (
+          {failed ? (
+            <>
+              <button className="btn btn-primary" onClick={() => decide('skip')}>
+                {t('dialog.skip')}
+              </button>
+              <button className="btn" onClick={() => decide('skipall')}>
+                {t('dialog.skipAll')}
+              </button>
+              <button className="btn" onClick={() => decide('cancel')}>
+                {t('common.cancel')}
+              </button>
+            </>
+          ) : phase === 'running' ? (
             <button className="btn" onClick={cancel}>
               {t('common.cancel')}
             </button>

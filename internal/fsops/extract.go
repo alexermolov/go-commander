@@ -69,12 +69,12 @@ func (m *Manager) Extract(req ExtractRequest) error {
 	ps := m.newProgress(req.OpID, "extract", total, totalFiles)
 	ps.emit(true)
 
-	err := m.runPlans(ctx, CopyOptions{
+	err := (&copyRun{opts: CopyOptions{
 		OpID:    req.OpID,
 		Op:      "copy",
 		DestDir: req.DestDir,
 		Mode:    req.Mode,
-	}, plans, ps)
+	}, ps: ps}).runPlans(ctx, plans)
 	ps.finish(err)
 	return err
 }

@@ -4,6 +4,7 @@
 import type {
   AppConfig,
   ArchiveRequest,
+  CopyErrorEvent,
   DeleteErrorEvent,
   DeleteRequest,
   Drive,
@@ -82,6 +83,8 @@ export const api = {
   deletePaths: (req: DeleteRequest) => bindings().Ops.Delete(req) as Promise<OpResult>,
   resolveDeleteError: (opId: string, choice: 'skip' | 'skipall' | 'cancel') =>
     bindings().Ops.ResolveDeleteError(opId, choice) as Promise<boolean>,
+  resolveCopyError: (opId: string, choice: 'skip' | 'skipall' | 'cancel') =>
+    bindings().Ops.ResolveCopyError(opId, choice) as Promise<boolean>,
   mkdir: (path: string) => bindings().Ops.Mkdir(path) as Promise<OpResult>,
   rename: (oldPath: string, newPath: string) =>
     bindings().Ops.Rename(oldPath, newPath) as Promise<OpResult>,
@@ -145,6 +148,17 @@ export function onDeleteError(cb: (e: DeleteErrorEvent) => void): () => void {
   }
   return rt.EventsOn('op:deleteError', (...args: unknown[]) => {
     cb(args[0] as DeleteErrorEvent);
+  });
+}
+
+// onCopyError subscribes to copy/move failures that need a user decision.
+export function onCopyError(cb: (e: CopyErrorEvent) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('op:copyError', (...args: unknown[]) => {
+    cb(args[0] as CopyErrorEvent);
   });
 }
 
