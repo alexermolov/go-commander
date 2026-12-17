@@ -9,11 +9,13 @@ import type {
   DeleteErrorEvent,
   DeleteRequest,
   Drive,
+  DuplicateGroup,
   ExtractRequest,
   FindBatch,
   FindDone,
   FindRequest,
   FindStartResult,
+  HashResult,
   ListResult,
   OpResult,
   PathInfo,
@@ -78,6 +80,12 @@ export const api = {
     bindings().FS.FindStart(req) as Promise<FindStartResult>,
   findCancel: (searchId: string) =>
     bindings().FS.FindCancel(searchId) as Promise<boolean>,
+  hash: (paths: string[], algorithm: string) =>
+    bindings().FS.Hash(paths, algorithm) as Promise<HashResult[]>,
+  findDuplicates: (paths: string[], algorithm: string) =>
+    bindings().FS.FindDuplicates(paths, algorithm) as Promise<DuplicateGroup[]>,
+  compareFiles: (a: string, b: string) =>
+    bindings().FS.CompareFiles(a, b) as Promise<boolean>,
 
   run: (req: RunRequest) => bindings().Ops.Run(req) as Promise<OpResult>,
   cancel: (opId: string) => bindings().Ops.Cancel(opId) as Promise<boolean>,

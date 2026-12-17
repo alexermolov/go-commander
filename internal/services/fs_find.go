@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,17 +17,28 @@ import (
 	"go-commander/internal/vfs"
 )
 
-// findMaxResults caps the number of search hits returned to the UI.
-const findMaxResults = 5000
+const (
+	findBatchSize     = 64
+	findFlushInterval = 100 * time.Millisecond
+)
 
-// FindRequest describes a recursive search for files by name mask and,
-// optionally, by text inside file contents.
+var findSeq atomic.Uint64
+
+// FindRequest describes a recursive search for files.
 type FindRequest struct {
-	Root          string `json:"root"`
-	Mask          string `json:"mask"`
-	Text          string `json:"text"`
-	Recursive     bool   `json:"recursive"`
-	CaseSensitive bool   `json:"caseSensitive"`
+	Root           string   `json:"root"`
+	Roots          []string `json:"roots"`
+	Mask           string   `json:"mask"`
+	Text           string   `json:"text"`
+	Recursive      bool     `json:"recursive"`
+	CaseSensitive  bool     `json:"caseSensitive"`
+	Regex          bool     `json:"regex"`
+	MinSize        int64    `json:"minSize"`
+	MaxSize        int64    `json:"maxSize"`
+	MinDate        int64    `json:"minDate"` // unix millis
+	MaxDate        int64    `json:"maxDate"` // unix millis
+	SearchArchives bool     `json:"searchArchives"`
+	Limit          int      `json:"limit"` // 0 = unlimited
 }
 
 // FoundEntry is a search hit: a normal entry plus its full path.
@@ -52,29 +65,35 @@ type FindDone struct {
 	Error     string `json:"error,omitempty"`
 	Truncated bool   `json:"truncated"`
 	Canceled  bool   `json:"canceled"`
+	Total     int    `json:"total"`
 }
-
-const (
-	findBatchSize     = 64
-	findFlushInterval = 100 * time.Millisecond
-)
-
-var findSeq atomic.Uint64
 
 // FindStart validates the request and starts a background search. Hits are
 // streamed through "find:results" events and the end is signalled by
-// "find:done". Searching inside archives is not supported.
+// "find:done".
 func (s *FS) FindStart(req FindRequest) FindStartResult {
-	realPath, inner, _ := vfs.Resolve(req.Root)
-	if inner != "" {
-		return FindStartResult{Error: "search inside archives is not supported"}
+	roots := req.Roots
+	if len(roots) == 0 {
+		roots = []string{req.Root}
 	}
-	info, err := os.Stat(realPath)
-	if err != nil {
-		return FindStartResult{Error: err.Error()}
+	if len(roots) == 0 {
+		return FindStartResult{Error: "no search root specified"}
 	}
-	if !info.IsDir() {
-		return FindStartResult{Error: "search root is not a directory"}
+
+	validated := make([]string, 0, len(roots))
+	for _, r := range roots {
+		realPath, inner, _ := vfs.Resolve(r)
+		if inner != "" {
+			return FindStartResult{Error: fmt.Sprintf("search inside archives is not supported as a root: %s", r)}
+		}
+		info, err := os.Stat(realPath)
+		if err != nil {
+			return FindStartResult{Error: err.Error()}
+		}
+		if !info.IsDir() {
+			return FindStartResult{Error: fmt.Sprintf("search root is not a directory: %s", realPath)}
+		}
+		validated = append(validated, realPath)
 	}
 
 	ctx, cancel := context.WithCancel(s.context())
@@ -89,7 +108,15 @@ func (s *FS) FindStart(req FindRequest) FindStartResult {
 
 	go func() {
 		defer cancel()
-		s.runFind(ctx, searchID, req, realPath)
+		st := &findState{
+			s:         s,
+			ctx:       ctx,
+			searchID:  searchID,
+			req:       req,
+			batch:     make([]FoundEntry, 0, findBatchSize),
+			lastFlush: time.Now(),
+		}
+		st.run(validated)
 	}()
 
 	return FindStartResult{SearchID: searchID}
@@ -107,32 +134,58 @@ func (s *FS) FindCancel(searchID string) bool {
 	return true
 }
 
-func (s *FS) runFind(ctx context.Context, searchID string, req FindRequest, realPath string) {
+type findState struct {
+	s         *FS
+	ctx       context.Context
+	searchID  string
+	req       FindRequest
+	batch     []FoundEntry
+	lastFlush time.Time
+	total     int
+	truncated bool
+	canceled  bool
+}
+
+func (st *findState) run(roots []string) {
 	defer func() {
-		s.mu.Lock()
-		delete(s.searches, searchID)
-		s.mu.Unlock()
+		st.s.mu.Lock()
+		delete(st.s.searches, st.searchID)
+		st.s.mu.Unlock()
 	}()
 
-	patterns := parseMask(req.Mask)
-	batch := make([]FoundEntry, 0, findBatchSize)
-	lastFlush := time.Now()
-	total := 0
-	truncated := false
-	canceled := false
+	nameMatcher := newNameMatcher(st.req)
+	contentNeedle := st.req.Text
+	var walkErr error
 
-	flush := func() {
-		if len(batch) == 0 {
-			return
+	for _, root := range roots {
+		if st.ctx.Err() != nil {
+			st.canceled = true
+			break
 		}
-		s.emit("find:results", FindBatch{SearchID: searchID, Entries: batch})
-		batch = make([]FoundEntry, 0, findBatchSize)
-		lastFlush = time.Now()
+		walkErr = st.walkDir(root, nameMatcher, contentNeedle)
+		if walkErr != nil {
+			if errors.Is(walkErr, context.Canceled) || st.canceled {
+				st.canceled = true
+				walkErr = nil
+			} else {
+				break
+			}
+		}
 	}
 
-	walkErr := filepath.WalkDir(realPath, func(p string, d fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			canceled = true
+	st.flush()
+
+	done := FindDone{SearchID: st.searchID, Truncated: st.truncated, Canceled: st.canceled, Total: st.total}
+	if walkErr != nil {
+		done.Error = walkErr.Error()
+	}
+	st.s.emit("find:done", done)
+}
+
+func (st *findState) walkDir(root string, nameMatcher nameMatcher, contentNeedle string) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if st.ctx.Err() != nil {
+			st.canceled = true
 			return fs.SkipAll
 		}
 		if err != nil {
@@ -141,45 +194,181 @@ func (s *FS) runFind(ctx context.Context, searchID string, req FindRequest, real
 			}
 			return nil
 		}
-		if p == realPath {
+		if p == root {
 			return nil
 		}
-		matched := matchAny(patterns, d.Name(), req.CaseSensitive)
-		if matched && req.Text != "" {
-			// A content search only applies to regular files.
-			matched = !d.IsDir() && fileContainsText(ctx, p, req.Text, req.CaseSensitive)
+
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
 		}
+
+		if !st.matchesFilters(info) {
+			if d.IsDir() && !st.req.Recursive {
+				return fs.SkipDir
+			}
+			return nil
+		}
+
+		matched := nameMatcher.match(d.Name())
+		if matched && contentNeedle != "" {
+			matched = !d.IsDir() && fileContainsText(st.ctx, p, contentNeedle, st.req.CaseSensitive)
+		}
+
 		if matched {
-			if fi, ierr := d.Info(); ierr == nil {
-				batch = append(batch, FoundEntry{Path: p, Entry: vfs.EntryFrom(p, fi)})
-				total++
-				if len(batch) >= findBatchSize || time.Since(lastFlush) >= findFlushInterval {
-					flush()
-				}
-				if total >= findMaxResults {
-					truncated = true
-					flush()
-					return fs.SkipAll
-				}
+			if !st.addEntry(FoundEntry{Path: p, Entry: vfs.EntryFrom(p, info)}) {
+				return fs.SkipAll
 			}
 		}
-		if d.IsDir() && !req.Recursive {
+
+		if st.req.SearchArchives && !d.IsDir() && vfs.IsEnterableName(d.Name()) {
+			if aerr := st.walkArchive(p, nameMatcher, contentNeedle); aerr != nil {
+				// silently skip unreadable archives
+			}
+		}
+
+		if d.IsDir() && !st.req.Recursive {
 			return fs.SkipDir
 		}
 		return nil
 	})
+}
 
-	flush()
+func (st *findState) walkArchive(archivePath string, nameMatcher nameMatcher, contentNeedle string) error {
+	fsys, err := vfs.FileSystemFor(st.ctx, archivePath)
+	if err != nil {
+		return err
+	}
+	return fs.WalkDir(fsys, ".", func(innerPath string, d fs.DirEntry, err error) error {
+		if st.ctx.Err() != nil {
+			st.canceled = true
+			return fs.SkipAll
+		}
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if innerPath == "." {
+			return nil
+		}
 
-	done := FindDone{SearchID: searchID, Truncated: truncated, Canceled: canceled}
-	if walkErr != nil {
-		if errors.Is(walkErr, context.Canceled) || canceled {
-			done.Canceled = true
-		} else {
-			done.Error = walkErr.Error()
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+
+		if !st.matchesFilters(info) {
+			return nil
+		}
+
+		matched := nameMatcher.match(d.Name())
+		if matched && contentNeedle != "" {
+			if !d.IsDir() {
+				f, ferr := fsys.Open(innerPath)
+				if ferr == nil {
+					matched = readerContainsText(st.ctx, f, contentNeedle, st.req.CaseSensitive)
+					f.Close()
+				} else {
+					matched = false
+				}
+			} else {
+				matched = false
+			}
+		}
+
+		if matched {
+			virtualPath := filepath.Join(archivePath, filepath.FromSlash(innerPath))
+			if !st.addEntry(FoundEntry{Path: virtualPath, Entry: entryFromArchiveInfo(d.Name(), info)}) {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+}
+
+func (st *findState) matchesFilters(info fs.FileInfo) bool {
+	if info == nil {
+		return false
+	}
+	if !info.IsDir() {
+		if st.req.MinSize > 0 && info.Size() < st.req.MinSize {
+			return false
+		}
+		if st.req.MaxSize >= 0 && info.Size() > st.req.MaxSize {
+			return false
 		}
 	}
-	s.emit("find:done", done)
+	mt := info.ModTime().UnixMilli()
+	if st.req.MinDate > 0 && mt < st.req.MinDate {
+		return false
+	}
+	if st.req.MaxDate > 0 && mt > st.req.MaxDate {
+		return false
+	}
+	return true
+}
+
+func (st *findState) addEntry(entry FoundEntry) bool {
+	if st.req.Limit > 0 && st.total >= st.req.Limit {
+		st.truncated = true
+		return false
+	}
+	st.batch = append(st.batch, entry)
+	st.total++
+	if len(st.batch) >= findBatchSize || time.Since(st.lastFlush) >= findFlushInterval {
+		st.flush()
+	}
+	return true
+}
+
+func (st *findState) flush() {
+	if len(st.batch) == 0 {
+		return
+	}
+	st.s.emit("find:results", FindBatch{SearchID: st.searchID, Entries: st.batch})
+	st.batch = make([]FoundEntry, 0, findBatchSize)
+	st.lastFlush = time.Now()
+}
+
+type nameMatcher interface {
+	match(name string) bool
+}
+
+type globMatcher struct {
+	patterns      []string
+	caseSensitive bool
+}
+
+func (m *globMatcher) match(name string) bool {
+	return matchAny(m.patterns, name, m.caseSensitive)
+}
+
+type regexMatcher struct {
+	re *regexp.Regexp
+}
+
+func (m *regexMatcher) match(name string) bool {
+	return m.re.MatchString(name)
+}
+
+func newNameMatcher(req FindRequest) nameMatcher {
+	if req.Regex {
+		pat := req.Mask
+		if pat == "" {
+			pat = ".*"
+		}
+		if !req.CaseSensitive {
+			pat = "(?i:" + pat + ")"
+		}
+		if re, err := regexp.Compile(pat); err == nil {
+			return &regexMatcher{re: re}
+		}
+		// fall back to literal match
+		return &regexMatcher{re: regexp.MustCompile(regexp.QuoteMeta(pat))}
+	}
+	return &globMatcher{patterns: parseMask(req.Mask), caseSensitive: req.CaseSensitive}
 }
 
 // parseMask splits a mask ("*.go;*.ts" or comma-separated) into patterns. An
@@ -200,16 +389,18 @@ func parseMask(mask string) []string {
 
 const findTextChunk = 64 * 1024
 
-// fileContainsText reports whether the file at path contains needle. The file
-// is streamed in chunks so large files do not have to fit in memory, and NUL
-// bytes are treated as a signal to skip binary files.
+// fileContainsText reports whether the file at path contains needle.
 func fileContainsText(ctx context.Context, path, needle string, caseSensitive bool) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	return readerContainsText(ctx, f, needle, caseSensitive)
+}
 
+// readerContainsText reports whether r contains needle.
+func readerContainsText(ctx context.Context, r io.Reader, needle string, caseSensitive bool) bool {
 	needleBytes := []byte(needle)
 	if !caseSensitive {
 		needleBytes = bytes.ToLower(needleBytes)
@@ -225,7 +416,7 @@ func fileContainsText(ctx context.Context, path, needle string, caseSensitive bo
 		if ctx.Err() != nil {
 			return false
 		}
-		n, rerr := f.Read(buf[carry:])
+		n, rerr := r.Read(buf[carry:])
 		if n > 0 {
 			chunk := buf[:carry+n]
 			if bytes.IndexByte(chunk, 0) >= 0 {
@@ -238,7 +429,6 @@ func fileContainsText(ctx context.Context, path, needle string, caseSensitive bo
 			if bytes.Contains(hay, needleBytes) {
 				return true
 			}
-			// Keep the tail so matches spanning a chunk boundary are found.
 			if len(chunk) > overlap {
 				copy(buf, chunk[len(chunk)-overlap:])
 				carry = overlap
@@ -264,4 +454,18 @@ func matchAny(patterns []string, name string, caseSensitive bool) bool {
 		}
 	}
 	return false
+}
+
+func entryFromArchiveInfo(name string, info fs.FileInfo) vfs.Entry {
+	return vfs.Entry{
+		Name:      name,
+		Size:      info.Size(),
+		Mode:      info.Mode().String(),
+		ModTime:   info.ModTime().UnixMilli(),
+		IsDir:     info.IsDir(),
+		IsArchive: false,
+		IsSymlink: false,
+		Real:      false,
+		Ext:       strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")),
+	}
 }

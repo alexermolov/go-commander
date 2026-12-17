@@ -1776,6 +1776,18 @@ kbd {
   flex: 1;
 }
 
+.finder-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.finder-filters .field-inline {
+  flex: 1;
+  min-width: 130px;
+}
+
 /* ============================ popup menus ============================ */
 .popup {
   width: 460px;

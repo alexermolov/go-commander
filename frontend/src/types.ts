@@ -132,10 +132,18 @@ export interface RenamePair {
 
 export interface FindRequest {
   root: string;
+  roots: string[];
   mask: string;
   text: string;
   recursive: boolean;
   caseSensitive: boolean;
+  regex: boolean;
+  minSize: number;
+  maxSize: number;
+  minDate: number;
+  maxDate: number;
+  searchArchives: boolean;
+  limit: number;
 }
 
 export interface FoundEntry extends Entry {
@@ -174,6 +182,19 @@ export interface FindDone {
   error?: string;
   truncated: boolean;
   canceled: boolean;
+  total: number;
+}
+
+export interface HashResult {
+  path: string;
+  hash: string;
+  error?: string;
+}
+
+export interface DuplicateGroup {
+  hash: string;
+  paths: string[];
+  size: number;
 }
 
 export interface TextResult {

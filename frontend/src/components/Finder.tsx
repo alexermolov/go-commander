@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { File as FileIcon, Folder, Loader2, Search, X } from "lucide-react";
 import { api, onFindDone, onFindResults } from "../api";
 import { useI18n } from "../i18n";
-import type { FoundEntry } from "../types";
+import type { FoundEntry, FindRequest } from "../types";
 import { formatSize } from "../utils";
 
 interface Props {
   initialRoot: string;
+  selectedRoots?: string[];
   onClose: () => void;
   onOpen: (entry: FoundEntry) => void;
   onOpenFile: (entry: FoundEntry, edit: boolean) => void;
@@ -16,6 +17,30 @@ interface Props {
 function parentDir(p: string): string {
   const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
   return idx > 0 ? p.slice(0, idx) : p;
+}
+
+function parseSize(s: string): number {
+  s = s.trim().toUpperCase();
+  if (!s) return -1;
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(K|M|G|T)?B?$/);
+  if (!m) return -1;
+  let n = parseFloat(m[1]);
+  switch (m[2]) {
+    case 'K': n *= 1024; break;
+    case 'M': n *= 1024 * 1024; break;
+    case 'G': n *= 1024 * 1024 * 1024; break;
+    case 'T': n *= 1024 * 1024 * 1024 * 1024; break;
+  }
+  return Math.floor(n);
+}
+
+function dateToMillis(d: string, endOfDay = false): number {
+  if (!d) return 0;
+  const date = new Date(d);
+  if (endOfDay) {
+    date.setHours(23, 59, 59, 999);
+  }
+  return date.getTime();
 }
 
 interface Size {
@@ -55,6 +80,7 @@ function loadSize(): Size {
 // active panel, while F3/F4 open it in the viewer (view / edit).
 export default function Finder({
   initialRoot,
+  selectedRoots,
   onClose,
   onOpen,
   onOpenFile,
@@ -66,6 +92,13 @@ export default function Finder({
   const [text, setText] = useState("");
   const [recursive, setRecursive] = useState(true);
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [regex, setRegex] = useState(false);
+  const [searchArchives, setSearchArchives] = useState(false);
+  const [minSize, setMinSize] = useState("");
+  const [maxSize, setMaxSize] = useState("");
+  const [minDate, setMinDate] = useState("");
+  const [maxDate, setMaxDate] = useState("");
+  const [useSelected, setUseSelected] = useState(!!selectedRoots && selectedRoots.length > 0);
   const [running, setRunning] = useState(false);
   const [started, setStarted] = useState(false);
   const [entries, setEntries] = useState<FoundEntry[]>([]);
@@ -80,6 +113,13 @@ export default function Finder({
   const textRef = useRef<HTMLInputElement>(null);
   const recursiveRef = useRef<HTMLInputElement>(null);
   const caseRef = useRef<HTMLInputElement>(null);
+  const regexRef = useRef<HTMLInputElement>(null);
+  const archivesRef = useRef<HTMLInputElement>(null);
+  const minSizeRef = useRef<HTMLInputElement>(null);
+  const maxSizeRef = useRef<HTMLInputElement>(null);
+  const minDateRef = useRef<HTMLInputElement>(null);
+  const maxDateRef = useRef<HTMLInputElement>(null);
+  const useSelectedRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const searchBtnRef = useRef<HTMLButtonElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -156,7 +196,7 @@ export default function Finder({
       return;
     }
     const query = root.trim();
-    if (!query) {
+    if (!useSelected && !query) {
       return;
     }
     const previous = searchIdRef.current;
@@ -173,13 +213,22 @@ export default function Finder({
     setCanceled(false);
     setActive(0);
     try {
-      const res = await api.findStart({
+      const req: FindRequest = {
         root: query,
+        roots: useSelected && selectedRoots ? selectedRoots : [],
         mask: mask.trim(),
         text: text.trim(),
         recursive,
         caseSensitive,
-      });
+        regex,
+        minSize: parseSize(minSize),
+        maxSize: parseSize(maxSize),
+        minDate: dateToMillis(minDate),
+        maxDate: dateToMillis(maxDate, true),
+        searchArchives,
+        limit: 0,
+      };
+      const res = await api.findStart(req);
       if (res.error) {
         setError(res.error);
         setRunning(false);
@@ -232,10 +281,17 @@ export default function Finder({
     (
       [
         rootRef.current,
+        useSelectedRef.current,
         maskRef.current,
-        textRef.current,
         recursiveRef.current,
         caseRef.current,
+        regexRef.current,
+        archivesRef.current,
+        textRef.current,
+        minSizeRef.current,
+        maxSizeRef.current,
+        minDateRef.current,
+        maxDateRef.current,
         listRef.current,
         searchBtnRef.current,
         closeBtnRef.current,
@@ -410,8 +466,20 @@ export default function Finder({
               onChange={(e) => setRoot(e.target.value)}
               onKeyDown={submitOnEnter}
               spellCheck={false}
+              disabled={useSelected}
             />
           </label>
+          {selectedRoots && selectedRoots.length > 0 ? (
+            <label className="check">
+              <input
+                ref={useSelectedRef}
+                type="checkbox"
+                checked={useSelected}
+                onChange={(e) => setUseSelected(e.target.checked)}
+              />
+              <span>{t("finder.selectedRoots", { n: selectedRoots.length })}</span>
+            </label>
+          ) : null}
           <label className="field">
             <span>{t("finder.mask")}</span>
             <input
@@ -453,6 +521,69 @@ export default function Finder({
                 onChange={(e) => setCaseSensitive(e.target.checked)}
               />
               <span>{t("finder.caseSensitive")}</span>
+            </label>
+            <label className="check">
+              <input
+                ref={regexRef}
+                type="checkbox"
+                checked={regex}
+                onChange={(e) => setRegex(e.target.checked)}
+              />
+              <span>{t("finder.regex")}</span>
+            </label>
+            <label className="check">
+              <input
+                ref={archivesRef}
+                type="checkbox"
+                checked={searchArchives}
+                onChange={(e) => setSearchArchives(e.target.checked)}
+              />
+              <span>{t("finder.searchArchives")}</span>
+            </label>
+          </div>
+
+          <div className="finder-filters">
+            <label className="field field-inline">
+              <span>{t("finder.minSize")}</span>
+              <input
+                ref={minSizeRef}
+                value={minSize}
+                onChange={(e) => setMinSize(e.target.value)}
+                onKeyDown={submitOnEnter}
+                placeholder="0"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field field-inline">
+              <span>{t("finder.maxSize")}</span>
+              <input
+                ref={maxSizeRef}
+                value={maxSize}
+                onChange={(e) => setMaxSize(e.target.value)}
+                onKeyDown={submitOnEnter}
+                placeholder="∞"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field field-inline">
+              <span>{t("finder.minDate")}</span>
+              <input
+                ref={minDateRef}
+                type="date"
+                value={minDate}
+                onChange={(e) => setMinDate(e.target.value)}
+                onKeyDown={submitOnEnter}
+              />
+            </label>
+            <label className="field field-inline">
+              <span>{t("finder.maxDate")}</span>
+              <input
+                ref={maxDateRef}
+                type="date"
+                value={maxDate}
+                onChange={(e) => setMaxDate(e.target.value)}
+                onKeyDown={submitOnEnter}
+              />
             </label>
           </div>
 

@@ -441,6 +441,13 @@ export default function App() {
     return cur ? [cur.path] : [];
   }, [cursorEntry, tab]);
 
+  const selectedDirPaths = useMemo(() => {
+    return tab.selected
+      .map((name) => tab.entries.find((e) => e.name === name))
+      .filter((e) => e?.isDir)
+      .map((e) => joinPath(tab.path, e!.name));
+  }, [tab.selected, tab.entries, tab.path]);
+
   const openViewer = useCallback(
     (edit: boolean) => {
       const cur = cursorEntry();
@@ -1215,6 +1222,7 @@ export default function App() {
       {finderOpen ? (
         <Finder
           initialRoot={tab.path}
+          selectedRoots={selectedDirPaths}
           onClose={() => setFinderOpen(false)}
           onOpen={openFound}
           onOpenFile={openFoundFile}
