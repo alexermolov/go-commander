@@ -289,6 +289,96 @@ func TestRenameBatchSequence(t *testing.T) {
 	}
 }
 
+func TestExtractZip(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	writeFile(t, filepath.Join(src, "a.txt"), "A")
+	writeFile(t, filepath.Join(src, "docs", "b.txt"), "B")
+	pack := filepath.Join(root, "pack.zip")
+	f, err := os.Create(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := archives.FilesFromDisk(context.Background(), nil, map[string]string{
+		src + string(filepath.Separator): "",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (archives.Zip{}).Archive(context.Background(), f, files); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	m, events := newManager(t)
+
+	// Extract here: contents go straight into the destination.
+	here := filepath.Join(root, "here")
+	os.MkdirAll(here, 0o755)
+	if err := m.Extract(ExtractRequest{Sources: []string{pack}, DestDir: here}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(here, "a.txt")); err != nil || string(data) != "A" {
+		t.Fatalf("a.txt = %q, err = %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(here, "docs", "b.txt")); err != nil || string(data) != "B" {
+		t.Fatalf("b.txt = %q, err = %v", data, err)
+	}
+	if len(*events) == 0 || !(*events)[len(*events)-1].Finished {
+		t.Errorf("expected finished progress event")
+	}
+
+	// Extract all: contents are wrapped in a folder named after the archive.
+	all := filepath.Join(root, "all")
+	os.MkdirAll(all, 0o755)
+	if err := m.Extract(ExtractRequest{Sources: []string{pack}, DestDir: all, Folder: true}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(all, "pack", "docs", "b.txt")); err != nil || string(data) != "B" {
+		t.Fatalf("pack/docs/b.txt = %q, err = %v", data, err)
+	}
+
+	// Conflicts surface as ConflictError in ask mode and leave targets intact.
+	err = m.Extract(ExtractRequest{Sources: []string{pack}, DestDir: here, Mode: "ask"})
+	var conflict *ConflictError
+	if !asConflict(err, &conflict) {
+		t.Fatalf("expected ConflictError, got %v", err)
+	}
+}
+
+func TestExtractArchiveRoot(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	writeFile(t, filepath.Join(src, "a.txt"), "A")
+	pack := filepath.Join(root, "pack.tar.gz")
+
+	m, _ := newManager(t)
+	if err := m.Archive(ArchiveRequest{Sources: []string{src}, DestPath: pack}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(root, "out")
+	os.MkdirAll(out, 0o755)
+	// An explicit archive root (trailing separator) also extracts.
+	if err := m.Extract(ExtractRequest{Sources: []string{pack + `\`}, DestDir: out, Folder: true}); err != nil {
+		t.Fatal(err)
+	}
+	// The compound extension is stripped: pack.tar.gz -> pack.
+	if _, err := os.Stat(filepath.Join(out, "pack", "src", "a.txt")); err != nil {
+		t.Fatalf("missing extracted file: %v", err)
+	}
+}
+
+func TestExtractRejectsNonArchive(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "a.txt")
+	writeFile(t, file, "A")
+	m, _ := newManager(t)
+	if err := m.Extract(ExtractRequest{Sources: []string{file}, DestDir: root}); err == nil {
+		t.Fatal("expected error for a non-archive source")
+	}
+}
+
 func TestArchiveZip(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "src")

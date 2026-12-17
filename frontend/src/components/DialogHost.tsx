@@ -7,6 +7,7 @@ import {
   BulkRenameDialog,
   CopyMoveDialog,
   DeleteDialog,
+  ExtractDialog,
   PromptDialog,
   PropertiesDialog,
 } from './dialogs';
@@ -18,6 +19,7 @@ import { baseName, joinPath } from '../utils';
 
 export type Dialog =
   | { kind: 'copymove'; op: 'copy' | 'move'; sources: string[]; dest: string }
+  | { kind: 'extract'; sources: string[]; dest: string; folder: boolean }
   | { kind: 'archive'; sources: string[]; dest: string }
   | { kind: 'mkdir'; base: string }
   | { kind: 'newfile'; base: string }
@@ -99,6 +101,17 @@ export default function DialogHost({
           op={dialog.op}
           sources={dialog.sources}
           initialDest={dialog.dest}
+          onClose={onClose}
+          onDone={onRefreshBoth}
+          onToast={onToast}
+        />
+      ) : null}
+
+      {dialog?.kind === 'extract' ? (
+        <ExtractDialog
+          sources={dialog.sources}
+          initialDest={dialog.dest}
+          initialFolder={dialog.folder}
           onClose={onClose}
           onDone={onRefreshBoth}
           onToast={onToast}

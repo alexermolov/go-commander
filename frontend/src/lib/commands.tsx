@@ -21,6 +21,7 @@ import {
   Languages,
   Menu,
   Palette as PaletteIcon,
+  PackageOpen,
   Pencil,
   Plus,
   RefreshCw,
@@ -60,6 +61,8 @@ export interface CommandActions {
   copy: () => void;
   move: () => void;
   archive: () => void;
+  extractAll: () => void;
+  extractHere: () => void;
   newFolder: () => void;
   newFile: () => void;
   rename: () => void;
@@ -243,6 +246,21 @@ export function buildCommands(
       shortcut: 'Alt+F5',
       icon: <FileArchive size={14} />,
       action: a.archive,
+    },
+    {
+      id: 'extract-all',
+      group: t('palette.group.files'),
+      label: t('cmd.extractAll'),
+      shortcut: 'Alt+F9',
+      icon: <PackageOpen size={14} />,
+      action: a.extractAll,
+    },
+    {
+      id: 'extract-here',
+      group: t('palette.group.files'),
+      label: t('cmd.extractHere'),
+      icon: <PackageOpen size={14} />,
+      action: a.extractHere,
     },
     {
       id: 'new-folder',

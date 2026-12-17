@@ -31,6 +31,9 @@ export default function HotkeyBar({ onOpenCommands }: HotkeyBarProps) {
         <kbd>F8</kbd> <kbd>Del</kbd> {t('hotkey.delete')}
       </span>
       <span>
+        <kbd>Alt+F9</kbd> {t('hotkey.extract')}
+      </span>
+      <span>
         <kbd>Shift+F10</kbd> {t('hotkey.contextMenu')}
       </span>
       <span>

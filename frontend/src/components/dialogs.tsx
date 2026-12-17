@@ -192,6 +192,223 @@ export function CopyMoveDialog({ op, sources, initialDest, onClose, onDone, onTo
 
 // ----------------------------------------------------------------- Archive
 
+// ----------------------------------------------------------------- Extract
+
+interface ExtractProps {
+  sources: string[];
+  initialDest: string;
+  initialFolder: boolean;
+  onClose: () => void;
+  onDone: () => void;
+  onToast: (text: string, kind?: 'info' | 'error') => void;
+}
+
+export function ExtractDialog({
+  sources,
+  initialDest,
+  initialFolder,
+  onClose,
+  onDone,
+  onToast,
+}: ExtractProps) {
+  const { t, tn } = useI18n();
+  const [dest, setDest] = useState(initialDest);
+  const [folder, setFolder] = useState(initialFolder);
+  const [phase, setPhase] = useState<'input' | 'running'>('input');
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const opIdRef = useRef(uid());
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  useEffect(() => {
+    return onProgress((p) => {
+      if (p.opId === opIdRef.current) {
+        setProgress(p);
+      }
+    });
+  }, []);
+
+  // Escape closes the dialog unless an extraction is in flight; the path input
+  // also handles Enter to start.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && phase !== 'running') {
+        e.stopPropagation();
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [onClose, phase]);
+
+  const title = t('op.extract.title');
+  const verb = t('op.extract.verb');
+
+  const run = async (mode: 'ask' | 'overwrite' | 'skip') => {
+    if (!dest.trim()) {
+      setError(t('dialog.enterDest'));
+      return;
+    }
+    setConflict(null);
+    setError('');
+    setProgress(null);
+    setPhase('running');
+    const res = await api.extract({
+      opId: opIdRef.current,
+      sources,
+      destDir: dest.trim(),
+      mode,
+      folder,
+    });
+    if (res.ok) {
+      onToast(t('toast.opDone', { op: title }), 'info');
+      onDone();
+      onClose();
+      return;
+    }
+    if (res.conflict) {
+      setConflict(res.conflict);
+      setPhase('input');
+      return;
+    }
+    setPhase('input');
+    if (res.canceled) {
+      setError(t('dialog.canceled'));
+    } else {
+      setError(res.error ?? t('dialog.unknownError'));
+    }
+  };
+
+  const cancel = () => {
+    void api.cancel(opIdRef.current);
+  };
+
+  const pct =
+    progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal">
+        <header className="modal-header">
+          <span>{title}</span>
+          <button className="icon-btn" onClick={onClose} title={t('common.close')}>
+            <X size={15} />
+          </button>
+        </header>
+        <div className="modal-body">
+          <div className="op-summary">
+            {sources.length === 1 ? (
+              <span className="op-source-name">{baseName(sources[0])}</span>
+            ) : (
+              <span className="op-source-name">{tn('dialog.objects', sources.length)}</span>
+            )}
+            <ArrowRight size={14} className="op-arrow" />
+          </div>
+          <label className="field">
+            <span>{t('dialog.destFolder')}</span>
+            <input
+              ref={inputRef}
+              value={dest}
+              onChange={(e) => setDest(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void run('ask');
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onClose();
+                }
+              }}
+              spellCheck={false}
+            />
+          </label>
+
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={folder}
+              onChange={(e) => setFolder(e.target.checked)}
+            />
+            <span>{t('dialog.extractFolder')}</span>
+          </label>
+
+          {conflict ? (
+            <div className="conflict-box">
+              <AlertTriangle size={16} className="conflict-icon" />
+              <div>
+                <div>{t('dialog.fileExists')}</div>
+                <div className="conflict-path">{conflict}</div>
+              </div>
+            </div>
+          ) : null}
+
+          {phase === 'running' ? (
+            <div className="progress-box">
+              <div className="progress-line">
+                <Loader2 size={14} className="spin" />
+                <span>{t('dialog.running')}</span>
+              </div>
+              <div className="progress-bar">
+                <div className="progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="progress-meta">
+                <span>
+                  {progress ? `${formatSize(progress.done)} / ${formatSize(progress.total)}` : '…'}
+                </span>
+                <span>
+                  {progress
+                    ? t('dialog.filesProgress', {
+                        done: formatCount(progress.files),
+                        total: formatCount(progress.totalFiles),
+                      })
+                    : ''}
+                </span>
+              </div>
+              {progress?.file ? <div className="progress-file">{progress.file}</div> : null}
+            </div>
+          ) : null}
+
+          {error ? <div className="modal-error">{error}</div> : null}
+        </div>
+        <footer className="modal-footer">
+          {phase === 'running' ? (
+            <button className="btn" onClick={cancel}>
+              {t('common.cancel')}
+            </button>
+          ) : (
+            <>
+              {conflict ? (
+                <>
+                  <button className="btn btn-danger" onClick={() => void run('overwrite')}>
+                    {t('dialog.overwriteAll')}
+                  </button>
+                  <button className="btn" onClick={() => void run('skip')}>
+                    {t('dialog.skipAll')}
+                  </button>
+                </>
+              ) : (
+                <button className="btn btn-primary" onClick={() => void run('ask')}>
+                  {verb}
+                </button>
+              )}
+              <button className="btn" onClick={onClose}>
+                {t('common.cancel')}
+              </button>
+            </>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
 interface ArchiveProps {
   sources: string[];
   initialPath: string;

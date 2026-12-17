@@ -9,6 +9,7 @@
 //	copy.go     – copy/move execution and progress accounting
 //	delete.go   – deletion (recycle bin or permanent) with skip handling
 //	archive.go  – packing sources into a new archive
+//	extract.go  – unpacking archives (reuses the copy pipeline)
 //	rename.go   – mkdir, rename and batch rename
 package fsops
 

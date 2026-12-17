@@ -7,6 +7,7 @@ import type {
   DeleteErrorEvent,
   DeleteRequest,
   Drive,
+  ExtractRequest,
   FindBatch,
   FindDone,
   FindRequest,
@@ -87,6 +88,7 @@ export const api = {
   renameBatch: (pairs: RenamePair[]) =>
     bindings().Ops.RenameBatch(pairs) as Promise<OpResult>,
   archive: (req: ArchiveRequest) => bindings().Ops.Archive(req) as Promise<OpResult>,
+  extract: (req: ExtractRequest) => bindings().Ops.Extract(req) as Promise<OpResult>,
 
   read: (path: string, limit = 8 << 20) =>
     bindings().Viewer.Read({ path, limit }) as Promise<TextResult>,

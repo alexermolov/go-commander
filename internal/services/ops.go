@@ -203,3 +203,23 @@ func (s *Ops) Archive(req ArchiveRequest) OpResult {
 		Mode:     req.Mode,
 	}))
 }
+
+// ExtractRequest describes an archive-extraction request.
+type ExtractRequest struct {
+	OpID    string   `json:"opId"`
+	Sources []string `json:"sources"`
+	DestDir string   `json:"destDir"`
+	Mode    string   `json:"mode"`   // "ask" | "overwrite" | "skip"
+	Folder  bool     `json:"folder"` // wrap contents in a folder named after the archive
+}
+
+// Extract unpacks archives into a destination directory.
+func (s *Ops) Extract(req ExtractRequest) OpResult {
+	return resultFromErr(s.mgr.Extract(fsops.ExtractRequest{
+		OpID:    req.OpID,
+		Sources: req.Sources,
+		DestDir: req.DestDir,
+		Mode:    req.Mode,
+		Folder:  req.Folder,
+	}))
+}

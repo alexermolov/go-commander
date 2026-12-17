@@ -27,6 +27,7 @@ export interface GlobalKeyActions {
   goTo: (side: Side, path: string) => void;
   historyGo: (side: Side, delta: number) => void;
   startArchive: () => void;
+  startExtract: (folder: boolean) => void;
   openContextMenu: () => void;
   moveCursor: (side: Side, delta: number) => void;
   setCursor: (side: Side, index: number) => void;
@@ -70,7 +71,9 @@ export function useGlobalKeys(options: GlobalKeyOptions): void {
   }, []);
 }
 
-function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
+// runGlobalKey dispatches a single key event against the current state. It is
+// exported so the keyboard map can be exercised outside the React tree.
+export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
   const a = o.actions;
   if (o.overlayOpen) {
     return; // overlays own their keys
@@ -202,6 +205,11 @@ function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
   if (e.altKey && e.key === 'F5') {
     e.preventDefault();
     a.startArchive();
+    return;
+  }
+  if (e.altKey && e.key === 'F9') {
+    e.preventDefault();
+    a.startExtract(true);
     return;
   }
   if (e.altKey && !ctrl && e.key === 'Enter') {

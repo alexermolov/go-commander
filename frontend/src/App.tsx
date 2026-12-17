@@ -547,6 +547,29 @@ export default function App() {
     setDialog({ kind: 'archive', sources, dest });
   }, [addToast, selectedPaths, tab.path, t]);
 
+  const startExtract = useCallback(
+    (folder: boolean) => {
+      const sources = selectedPaths();
+      if (sources.length === 0) {
+        return;
+      }
+      const isArchiveSource = (p: string) => {
+        if (isVirtualPath(p)) {
+          return true;
+        }
+        const name = baseName(p);
+        return tab.entries.some((e) => e.name === name && e.isArchive);
+      };
+      if (sources.some((p) => !isArchiveSource(p))) {
+        addToast(t('toast.extractNotArchive'), 'error');
+        return;
+      }
+      const dest = isVirtualPath(tab.path) ? hostDirOf(tab.path) ?? '' : tab.path;
+      setDialog({ kind: 'extract', sources, dest, folder });
+    },
+    [addToast, selectedPaths, tab.entries, tab.path, t],
+  );
+
   const startMkdir = useCallback(() => {
     if (isVirtualPath(tab.path)) {
       addToast(t('toast.cannotCreateFolderInArchive'), 'error');
@@ -867,6 +890,7 @@ export default function App() {
       goTo,
       historyGo,
       startArchive,
+      startExtract,
       openContextMenu: openCursorContextMenu,
       calcSize: computeSize,
       toggleHidden,
@@ -1051,6 +1075,8 @@ export default function App() {
     copy: () => startCopyMove('copy', false),
     move: () => startCopyMove('move', false),
     archive: startArchive,
+    extractAll: () => startExtract(true),
+    extractHere: () => startExtract(false),
     newFolder: startMkdir,
     newFile: startNewFile,
     rename: startRename,

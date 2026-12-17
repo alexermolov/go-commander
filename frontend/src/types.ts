@@ -100,6 +100,14 @@ export interface ArchiveRequest {
   mode: 'ask' | 'overwrite';
 }
 
+export interface ExtractRequest {
+  opId: string;
+  sources: string[];
+  destDir: string;
+  mode: 'ask' | 'overwrite' | 'skip';
+  folder: boolean;
+}
+
 export interface RenamePair {
   old: string;
   new: string;
