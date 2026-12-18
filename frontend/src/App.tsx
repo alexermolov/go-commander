@@ -1,25 +1,35 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, copyText, isWails, onPasswordRequest } from './api';
-import { useI18n } from './i18n';
-import { applyTheme, detectTheme, persistTheme } from './theme';
-import type { Theme } from './theme';
-import Panel from './components/Panel';
-import TerminalPanel from './components/TerminalPanel';
-import Viewer from './components/Viewer';
-import DiffViewer from './components/DiffViewer';
-import Finder from './components/Finder';
-import DialogHost from './components/DialogHost';
-import type { Dialog } from './components/DialogHost';
-import HotkeyBar from './components/HotkeyBar';
-import { BookmarksMenu, DrivesMenu, Toasts, useToastState } from './components/menus';
-import { CommandPalette } from './components/CommandPalette';
-import { PasswordDialog } from './components/dialogs';
-import OpsQueue from './components/OpsQueue';
-import { useOpQueue } from './hooks/useOpQueue';
-import type { Row } from './components/FileTable';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { api, isWails, onPasswordRequest } from "./api";
+import { useI18n } from "./i18n";
+import { applyTheme, detectTheme, persistTheme } from "./theme";
+import type { Theme } from "./theme";
+import Panel from "./components/Panel";
+import TerminalPanel from "./components/TerminalPanel";
+import Viewer from "./components/Viewer";
+import DiffViewer from "./components/DiffViewer";
+import Finder from "./components/Finder";
+import DialogHost from "./components/DialogHost";
+import type { Dialog } from "./components/DialogHost";
+import HotkeyBar from "./components/HotkeyBar";
+import {
+  BookmarksMenu,
+  DrivesMenu,
+  Toasts,
+  useToastState,
+} from "./components/menus";
+import { CommandPalette } from "./components/CommandPalette";
+import { PasswordDialog } from "./components/dialogs";
+import OpsQueue from "./components/OpsQueue";
+import { useOpQueue } from "./hooks/useOpQueue";
+import type { Row } from "./components/FileTable";
 import type {
   AppConfig,
-  Bookmark,
   Drive,
   FoundEntry,
   NetLocation,
@@ -30,33 +40,33 @@ import type {
   Side,
   ViewerState,
   DiffState,
-} from './types';
+} from "./types";
 import {
   archiveFileOf,
   baseName,
   formatCount,
   formatSize,
-  hostDirOf,
   innerPathOf,
-  isEditableArchiveDir,
   isEditableArchiveVirtualPath,
-  isRemotePath,
   isVirtualPath,
   joinPath,
   parentOf,
   computeDirDiff,
-  uid,
-} from './utils';
-import { activeTabOf, buildPanel, rowsFor } from './lib/panelState';
-import { cursorRowClientPoint, focusPanelBody } from './lib/dom';
-import { buildCommands } from './lib/commands';
-import type { CommandActions } from './lib/commands';
-import { useGlobalKeys } from './hooks/useGlobalKeys';
-import { usePanelNavigation } from './hooks/usePanelNavigation';
-import { useSessionPersistence } from './hooks/useSessionPersistence';
-import { useFsWatch } from './hooks/useFsWatch';
-import { useDragAndDrop } from './hooks/useDragAndDrop';
-import { pickDefaultDrive, sanitizeSessionTabs } from './lib/startup';
+} from "./utils";
+import { activeTabOf, buildPanel, rowsFor } from "./lib/panelState";
+import { cursorRowClientPoint } from "./lib/dom";
+import { buildCommands } from "./lib/commands";
+import type { CommandActions } from "./lib/commands";
+import { useGlobalKeys } from "./hooks/useGlobalKeys";
+import { usePanelNavigation } from "./hooks/usePanelNavigation";
+import { useSessionPersistence } from "./hooks/useSessionPersistence";
+import { useFsWatch } from "./hooks/useFsWatch";
+import { useDragAndDrop } from "./hooks/useDragAndDrop";
+import { useFileActions } from "./hooks/useFileActions";
+import { useBookmarks } from "./hooks/useBookmarks";
+import { useTerminal } from "./hooks/useTerminal";
+import { useComputeSize } from "./hooks/useComputeSize";
+import { pickDefaultDrive, sanitizeSessionTabs } from "./lib/startup";
 
 // --------------------------------------------------------------------- app
 
@@ -90,43 +100,63 @@ export default function App() {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [diff, setDiff] = useState<DiffState | null>(null);
-  const [compareFile, setCompareFile] = useState<{ path: string; name: string } | null>(null);
+  const [compareFile, setCompareFile] = useState<{
+    path: string;
+    name: string;
+  } | null>(null);
   const [dirCompare, setDirCompare] = useState(false);
-  const [highlightNew, setHighlightNew] = useState(() => localStorage.getItem('gc.highlightNew') !== 'false');
+  const [highlightNew, setHighlightNew] = useState(
+    () => localStorage.getItem("gc.highlightNew") !== "false",
+  );
   const [newItemHours, setNewItemHours] = useState(() => {
-    const v = localStorage.getItem('gc.newItemHours');
+    const v = localStorage.getItem("gc.newItemHours");
     return v ? parseInt(v, 10) : 24;
   });
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [passwordPrompt, setPasswordPrompt] = useState<PasswordPromptEvent | null>(null);
-  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [passwordPrompt, setPasswordPrompt] =
+    useState<PasswordPromptEvent | null>(null);
   const [locations, setLocations] = useState<NetLocation[]>([]);
-  const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [drivesMenu, setDrivesMenu] = useState<Side | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
   const [finderFocus, setFinderFocus] = useState(0);
-  const [terminalOpen, setTerminalOpen] = useState<Record<Side, boolean>>({
-    left: false,
-    right: false,
-  });
-  const [terminalTick, setTerminalTick] = useState<Record<Side, number>>({
-    left: 0,
-    right: 0,
-  });
   const [booted, setBooted] = useState(false);
   const [pathEditTick, setPathEditTick] = useState(0);
   const [toasts, addToast] = useToastState();
   const { t, lang, setLang } = useI18n();
   const [theme, setTheme] = useState<Theme>(() => detectTheme());
-  const [fileClipboard, setFileClipboard] = useState<{ paths: string[]; op: 'copy' | 'move' } | null>(null);
+  const [fileClipboard, setFileClipboard] = useState<{
+    paths: string[];
+    op: "copy" | "move";
+  } | null>(null);
+
+  const {
+    bookmarks,
+    setBookmarks,
+    bookmarksOpen,
+    setBookmarksOpen,
+    addBookmark,
+    removeBookmark,
+    addCurrent: bmCurrent,
+  } = useBookmarks({ addToast, t, currentPath: tab.path });
+
+  const {
+    terminalOpen,
+    terminalTick,
+    cursorDir,
+    closeTerminal,
+    toggleTerminal,
+    terminalHere,
+  } = useTerminal({ panels, side });
+
+  const { computeSize } = useComputeSize({ panels, mutate, addToast });
 
   useEffect(() => {
-    localStorage.setItem('gc.highlightNew', String(highlightNew));
+    localStorage.setItem("gc.highlightNew", String(highlightNew));
   }, [highlightNew]);
 
   useEffect(() => {
-    localStorage.setItem('gc.newItemHours', String(newItemHours));
+    localStorage.setItem("gc.newItemHours", String(newItemHours));
   }, [newItemHours]);
 
   const leftFilterRef = useRef<HTMLInputElement>(null);
@@ -151,7 +181,7 @@ export default function App() {
   // Bootstrap: config, drives, initial directories.
   useEffect(() => {
     (async () => {
-      let home = 'C:\\';
+      let home = "C:\\";
       let drives: Drive[] = [];
       let cfg: AppConfig = { bookmarks: [] };
       try {
@@ -193,10 +223,10 @@ export default function App() {
       setPanels({ left, right });
       setBooted(true);
       for (const t of left.tabs) {
-        void load('left', t.id, t.path, { push: false });
+        void load("left", t.id, t.path, { push: false });
       }
       for (const t of right.tabs) {
-        void load('right', t.id, t.path, { push: false });
+        void load("right", t.id, t.path, { push: false });
       }
     })();
   }, [load]);
@@ -207,8 +237,8 @@ export default function App() {
 
   // Keep the backend directory watcher pointed at the two panels' current
   // directories so any change on disk refreshes the affected panel.
-  const leftDir = activeTabOf(panels.left)?.path ?? '';
-  const rightDir = activeTabOf(panels.right)?.path ?? '';
+  const leftDir = activeTabOf(panels.left)?.path ?? "";
+  const rightDir = activeTabOf(panels.right)?.path ?? "";
   useFsWatch({ left: leftDir, right: rightDir }, refresh);
 
   const focusOnName = useCallback(
@@ -233,7 +263,7 @@ export default function App() {
       }
       const virtual = isVirtualPath(entry.path);
       if (edit && virtual && !isEditableArchiveVirtualPath(entry.path)) {
-        addToast(t('toast.editArchiveDisabled'), 'error');
+        addToast(t("toast.editArchiveDisabled"), "error");
         return;
       }
       setViewer({
@@ -267,45 +297,55 @@ export default function App() {
   const handleOpFinished = useCallback(
     (op: QueuedOp) => {
       refreshBoth();
-      if (op.state === 'conflict') {
+      if (op.state === "conflict") {
         return;
       }
       const title = (() => {
         switch (op.kind) {
-          case 'copy':
-            return t('op.copy.title');
-          case 'move':
-            return t('op.move.title');
-          case 'delete':
-            return t('dialog.delete.title');
-          case 'extract':
-            return t('op.extract.title');
-          case 'archive':
-            return t('op.archive.title');
+          case "copy":
+            return t("op.copy.title");
+          case "move":
+            return t("op.move.title");
+          case "delete":
+            return t("dialog.delete.title");
+          case "extract":
+            return t("op.extract.title");
+          case "archive":
+            return t("op.archive.title");
           default:
-            return t('op.archiveEdit.title');
+            return t("op.archiveEdit.title");
         }
       })();
-      if (op.state === 'done') {
+      if (op.state === "done") {
         const skipped = op.result?.skipped?.length ?? 0;
         if (skipped > 0) {
           addToast(
-            t(op.kind === 'delete' ? 'toast.deletedSkipped' : 'toast.opDoneSkipped', {
-              op: title,
-              n: formatCount(skipped),
-            }),
-            'info',
+            t(
+              op.kind === "delete"
+                ? "toast.deletedSkipped"
+                : "toast.opDoneSkipped",
+              {
+                op: title,
+                n: formatCount(skipped),
+              },
+            ),
+            "info",
           );
         } else {
-          addToast(t(op.kind === 'delete' ? 'toast.deleted' : 'toast.opDone', { op: title }), 'info');
+          addToast(
+            t(op.kind === "delete" ? "toast.deleted" : "toast.opDone", {
+              op: title,
+            }),
+            "info",
+          );
         }
         return;
       }
-      if (op.state === 'error') {
-        addToast(op.result?.error ?? t('dialog.unknownError'), 'error');
+      if (op.state === "error") {
+        addToast(op.result?.error ?? t("dialog.unknownError"), "error");
         return;
       }
-      addToast(t('dialog.canceled'), 'info');
+      addToast(t("dialog.canceled"), "info");
     },
     [addToast, t, refreshBoth],
   );
@@ -315,6 +355,37 @@ export default function App() {
   // file panels.
   const opQueue = useOpQueue({ onFinished: handleOpFinished });
   const { ops, progressOf, prompt, setPrompt, register, whenDone } = opQueue;
+
+  const {
+    cursorEntry,
+    startArchiveAdd,
+    startCopyMove,
+    startSync,
+    startArchive,
+    startExtract,
+    startMkdir,
+    startNewFile,
+    startDelete,
+    startRename,
+    startBulkRename,
+    startProperties,
+    copyPaths,
+    clipboardCopy,
+    clipboardCut,
+    clipboardPaste,
+  } = useFileActions({
+    panels,
+    side,
+    tab,
+    otherTab,
+    addToast,
+    t,
+    setDialog,
+    fileClipboard,
+    setFileClipboard,
+    whenDone,
+    register,
+  });
 
   // -------------------------------------------------------------- actions
 
@@ -338,39 +409,17 @@ export default function App() {
         return;
       }
       if (entry.isArchive) {
-        void load(s, t.id, full + '\\');
+        void load(s, t.id, full + "\\");
         return;
       }
       void api.openWith(full).then((err) => {
         if (err) {
-          addToast(err, 'error');
+          addToast(err, "error");
         }
       });
     },
     [addToast, load, panels],
   );
-
-  const cursorEntry = useCallback((): { name: string; path: string; isDir: boolean } | null => {
-    const t = activeTabOf(panels[side]);
-    if (!t) {
-      return null;
-    }
-    const rows = rowsFor(panels[side]);
-    const row = rows[t.cursor];
-    if (!row || row.parent || !row.entry) {
-      return null;
-    }
-    const isDir = row.entry.isDir;
-    return { name: row.entry.name, path: joinPath(t.path, row.entry.name), isDir };
-  }, [panels, side]);
-
-  const selectedPaths = useCallback((): string[] => {
-    if (tab.selected.length > 0) {
-      return tab.selected.map((n) => joinPath(tab.path, n));
-    }
-    const cur = cursorEntry();
-    return cur ? [cur.path] : [];
-  }, [cursorEntry, tab]);
 
   const selectedDirPaths = useMemo(() => {
     return tab.selected
@@ -386,12 +435,12 @@ export default function App() {
         return;
       }
       if (cur.isDir) {
-        addToast(t('toast.thisIsFolder'), 'error');
+        addToast(t("toast.thisIsFolder"), "error");
         return;
       }
       const virtual = isVirtualPath(cur.path);
       if (edit && virtual && !isEditableArchiveVirtualPath(cur.path)) {
-        addToast(t('toast.editArchiveDisabled'), 'error');
+        addToast(t("toast.editArchiveDisabled"), "error");
         return;
       }
       setViewer({ path: cur.path, name: baseName(cur.path), edit, virtual });
@@ -402,25 +451,25 @@ export default function App() {
   const startSelectForCompare = useCallback(() => {
     const cur = cursorEntry();
     if (!cur || cur.isDir) {
-      addToast(t('toast.thisIsFolder'), 'error');
+      addToast(t("toast.thisIsFolder"), "error");
       return;
     }
     setCompareFile({ path: cur.path, name: cur.name });
-    addToast(`${t('toast.selectedForCompare')}: ${cur.name}`, 'info');
+    addToast(`${t("toast.selectedForCompare")}: ${cur.name}`, "info");
   }, [addToast, cursorEntry, t]);
 
   const startCompareForSelected = useCallback(() => {
     if (!compareFile) {
-      addToast(t('toast.noCompareFile'), 'error');
+      addToast(t("toast.noCompareFile"), "error");
       return;
     }
     const cur = cursorEntry();
     if (!cur || cur.isDir) {
-      addToast(t('toast.thisIsFolder'), 'error');
+      addToast(t("toast.thisIsFolder"), "error");
       return;
     }
     if (compareFile.path === cur.path) {
-      addToast(t('toast.sameFile'), 'error');
+      addToast(t("toast.sameFile"), "error");
       return;
     }
     setDiff({
@@ -430,7 +479,7 @@ export default function App() {
   }, [addToast, compareFile, cursorEntry, t]);
 
   const startSetNewItemHours = useCallback(() => {
-    setDialog({ kind: 'newitemhours', defaultValue: String(newItemHours) });
+    setDialog({ kind: "newitemhours", defaultValue: String(newItemHours) });
   }, [newItemHours]);
 
   // invokeContextMenu opens the native system context menu at client
@@ -442,7 +491,7 @@ export default function App() {
       }
       const err = await api.contextMenu(path, x, y);
       if (err) {
-        addToast(err, 'error');
+        addToast(err, "error");
       }
     },
     [addToast],
@@ -477,341 +526,6 @@ export default function App() {
     void invokeContextMenu(cur.path, point.x, point.y);
   }, [cursorEntry, invokeContextMenu, side, tab.cursor]);
 
-  // deleteMovedSources removes the originals after a move into an archive:
-  // real files are deleted, entries inside editable archives are removed with
-  // an archive edit. Both run through the queue; the queue panel reports the
-  // outcome. Sources in read-only archives are kept, so such a move degrades
-  // to a copy.
-  const deleteMovedSources = useCallback(async (sources: string[]) => {
-    const real = sources.filter((p) => !isVirtualPath(p));
-    if (real.length > 0) {
-      await api.queueDelete({ opId: uid(), paths: real, recycle: false });
-    }
-    const byArchive = new Map<string, string[]>();
-    for (const p of sources) {
-      if (!isVirtualPath(p) || !isEditableArchiveVirtualPath(p) || !innerPathOf(p)) {
-        continue;
-      }
-      const archive = archiveFileOf(p)!;
-      const list = byArchive.get(archive) ?? [];
-      list.push(innerPathOf(p));
-      byArchive.set(archive, list);
-    }
-    for (const [archive, deletes] of byArchive) {
-      await api.queueArchiveEdit({
-        opId: uid(),
-        archive,
-        deletes,
-        renames: [],
-        newDirs: [],
-        adds: [],
-        mode: 'ask',
-      });
-    }
-  }, []);
-
-  // startArchiveAdd routes a copy/move whose destination lives inside an
-  // editable archive: the sources are added with an archive edit, and a move
-  // removes the originals afterwards.
-  const startArchiveAdd = useCallback(
-    (op: 'copy' | 'move', sources: string[], destDir: string) => {
-      const archive = archiveFileOf(destDir);
-      if (!archive || !isEditableArchiveDir(destDir)) {
-        addToast(t('toast.cannotPasteToVirtual'), 'error');
-        return;
-      }
-      if (op === 'move') {
-        // Moving a folder into itself (or into its own subtree) inside the
-        // same archive would delete the freshly added copy afterwards.
-        const dest = innerPathOf(destDir);
-        for (const s of sources) {
-          if (isVirtualPath(s) && archiveFileOf(s) === archive) {
-            const src = innerPathOf(s);
-            if (src && (dest === src || dest.startsWith(src + '/'))) {
-              addToast(t('toast.cannotMoveIntoItself'), 'error');
-              return;
-            }
-          }
-        }
-      }
-      setDialog({
-        kind: 'archiveadd',
-        op,
-        archive,
-        destDir: innerPathOf(destDir),
-        sources,
-        afterMove: op === 'move' ? () => deleteMovedSources(sources) : undefined,
-      });
-    },
-    [addToast, deleteMovedSources, t],
-  );
-
-  const startCopyMove = useCallback(
-    (op: 'copy' | 'move', cursorOnly: boolean) => {
-      let sources: string[];
-      if (cursorOnly) {
-        const cur = cursorEntry();
-        if (!cur) {
-          return;
-        }
-        sources = [cur.path];
-      } else {
-        sources = selectedPaths();
-      }
-      if (sources.length === 0) {
-        return;
-      }
-      if (otherTab && isVirtualPath(otherTab.path) && isEditableArchiveDir(otherTab.path)) {
-        // The other panel browses inside an editable archive: copy/move
-        // directly into it instead of falling back to the host folder.
-        startArchiveAdd(op, sources, otherTab.path);
-        return;
-      }
-      if (op === 'move' && sources.some((p) => isVirtualPath(p))) {
-        addToast(t('toast.moveFromArchive'), 'error');
-        return;
-      }
-      let dest = '';
-      if (otherTab) {
-        dest = isVirtualPath(otherTab.path) ? hostDirOf(otherTab.path) ?? '' : otherTab.path;
-      }
-      setDialog({ kind: 'copymove', op, sources, dest });
-    },
-    [addToast, cursorEntry, otherTab, selectedPaths, startArchiveAdd, t],
-  );
-
-  const startSync = useCallback(async () => {
-    const srcTab = activeTabOf(panels[side]);
-    const dstTab = activeTabOf(panels[otherSide]);
-    if (!srcTab || !dstTab) {
-      return;
-    }
-    if (isVirtualPath(dstTab.path)) {
-      addToast(t('toast.cannotSyncToVirtual'), 'error');
-      return;
-    }
-    const diff = computeDirDiff(srcTab.entries, dstTab.entries);
-    const names =
-      side === 'left'
-        ? [...diff.leftOnly, ...diff.leftNewer]
-        : [...diff.rightOnly, ...diff.rightNewer];
-    if (names.length === 0) {
-      addToast(t('toast.syncNothing'), 'info');
-      return;
-    }
-    const opId = uid();
-    await api.queueRun({
-      opId,
-      op: 'copy',
-      sources: names.map((n) => joinPath(srcTab.path, n)),
-      destDir: dstTab.path,
-      mode: 'newer',
-    });
-    const res = await whenDone(opId);
-    if (res.ok) {
-      const skipped = res.skipped?.length ?? 0;
-      if (skipped > 0) {
-        addToast(t('toast.syncDoneSkipped', { n: formatCount(skipped) }), 'info');
-      } else {
-        addToast(t('toast.syncDone', { n: formatCount(names.length) }), 'info');
-      }
-    } else if (res.canceled) {
-      addToast(t('dialog.canceled'), 'info');
-    } else {
-      addToast(res.error ?? t('toast.syncFailed'), 'error');
-    }
-  }, [addToast, panels, side, otherSide, t, whenDone]);
-
-  const startArchive = useCallback(() => {
-    const sources = selectedPaths();
-    if (sources.length === 0) {
-      return;
-    }
-    if (isVirtualPath(tab.path)) {
-      addToast(t('toast.cannotCreateArchiveInArchive'), 'error');
-      return;
-    }
-    const rawBase = sources.length === 1 ? baseName(sources[0]) : baseName(tab.path);
-    const stem =
-      rawBase.replace(/\.[^.]+$/, '') && !/^[A-Za-z]:$/.test(rawBase)
-        ? rawBase.replace(/\.[^.]+$/, '')
-        : 'archive';
-    const dest = joinPath(tab.path, `${stem}.zip`);
-    setDialog({ kind: 'archive', sources, dest });
-  }, [addToast, selectedPaths, tab.path, t]);
-
-  const startExtract = useCallback(
-    (folder: boolean) => {
-      const sources = selectedPaths();
-      if (sources.length === 0) {
-        return;
-      }
-      const isArchiveSource = (p: string) => {
-        if (isVirtualPath(p)) {
-          return true;
-        }
-        const name = baseName(p);
-        return tab.entries.some((e) => e.name === name && e.isArchive);
-      };
-      if (sources.some((p) => !isArchiveSource(p))) {
-        addToast(t('toast.extractNotArchive'), 'error');
-        return;
-      }
-      const dest = isVirtualPath(tab.path) ? hostDirOf(tab.path) ?? '' : tab.path;
-      setDialog({ kind: 'extract', sources, dest, folder });
-    },
-    [addToast, selectedPaths, tab.entries, tab.path, t],
-  );
-
-  const startMkdir = useCallback(() => {
-    if (isVirtualPath(tab.path) && !isEditableArchiveDir(tab.path)) {
-      addToast(t('toast.cannotCreateFolderInArchive'), 'error');
-      return;
-    }
-    setDialog({ kind: 'mkdir', base: t('dialog.defaultNewFolder') });
-  }, [addToast, tab.path, t]);
-
-  const startNewFile = useCallback(() => {
-    if (isVirtualPath(tab.path) && !isEditableArchiveDir(tab.path)) {
-      addToast(t('toast.cannotCreateFileInArchive'), 'error');
-      return;
-    }
-    setDialog({ kind: 'newfile', base: t('dialog.defaultNewFile') });
-  }, [addToast, tab.path, t]);
-
-  const startDelete = useCallback(() => {
-    const paths = selectedPaths();
-    if (paths.length === 0) {
-      return;
-    }
-    if (paths.some((p) => isVirtualPath(p))) {
-      // Entries can be deleted only when they all live in the same editable
-      // archive (no nested archives on the way).
-      const archives = [
-        ...new Set(paths.filter((p) => isVirtualPath(p)).map((p) => archiveFileOf(p) ?? '')),
-      ];
-      const editable =
-        paths.every((p) => isVirtualPath(p)) &&
-        archives.length === 1 &&
-        paths.every((p) => isEditableArchiveVirtualPath(p) && innerPathOf(p) !== '');
-      if (!editable) {
-        addToast(t('toast.cannotDeleteInArchive'), 'error');
-        return;
-      }
-      setDialog({ kind: 'archivedelete', archive: archives[0], targets: paths });
-      return;
-    }
-    setDialog({ kind: 'delete', targets: paths, names: paths.map((p) => baseName(p)) });
-  }, [addToast, selectedPaths, t]);
-
-  const startRename = useCallback(() => {
-    const cur = cursorEntry();
-    if (!cur) {
-      return;
-    }
-    if (
-      isVirtualPath(cur.path) &&
-      (!isEditableArchiveVirtualPath(cur.path) || !innerPathOf(cur.path))
-    ) {
-      addToast(t('toast.cannotRenameInArchive'), 'error');
-      return;
-    }
-    setDialog({ kind: 'rename', base: cur.name, source: cur.path });
-  }, [addToast, cursorEntry, t]);
-
-  const startBulkRename = useCallback(() => {
-    const paths = selectedPaths();
-    if (paths.length === 0) {
-      return;
-    }
-    if (paths.some((p) => isVirtualPath(p))) {
-      addToast(t('toast.cannotRenameInArchive'), 'error');
-      return;
-    }
-    setDialog({ kind: 'bulkrename', entries: paths.map((p) => ({ name: baseName(p), path: p })) });
-  }, [addToast, selectedPaths, t]);
-
-  const startProperties = useCallback(() => {
-    const cur = cursorEntry();
-    if (!cur) {
-      return;
-    }
-    setDialog({ kind: 'properties', path: cur.path });
-  }, [cursorEntry]);
-
-  // copyPaths copies the selected paths (or the cursor entry) to the clipboard,
-  // either in full or as bare names.
-  const copyPaths = useCallback(
-    async (names: boolean) => {
-      const paths = selectedPaths();
-      if (paths.length === 0) {
-        return;
-      }
-      const text = names ? paths.map((p) => baseName(p)).join('\n') : paths.join('\n');
-      const ok = await copyText(text);
-      addToast(
-        ok ? t('toast.copied', { n: formatCount(paths.length) }) : t('toast.copyFailed'),
-        ok ? 'info' : 'error',
-      );
-    },
-    [addToast, selectedPaths, t],
-  );
-
-  const clipboardCopy = useCallback(() => {
-    const paths = selectedPaths();
-    if (paths.length === 0) {
-      return;
-    }
-    setFileClipboard({ paths, op: 'copy' });
-    addToast(t('toast.copied', { n: formatCount(paths.length) }), 'info');
-  }, [selectedPaths, addToast, t]);
-
-  const clipboardCut = useCallback(() => {
-    const paths = selectedPaths();
-    if (paths.length === 0) {
-      return;
-    }
-    // Virtual paths may be cut as well: pasting into an editable archive
-    // moves them, pasting elsewhere degrades to a copy.
-    setFileClipboard({ paths, op: 'move' });
-    addToast(t('toast.cut', { n: formatCount(paths.length) }), 'info');
-  }, [selectedPaths, addToast, t]);
-
-  const clipboardPaste = useCallback(() => {
-    if (!fileClipboard || fileClipboard.paths.length === 0) {
-      addToast(t('toast.clipboardEmpty'), 'info');
-      return;
-    }
-    const tab = activeTabOf(panels[side]);
-    if (!tab) {
-      return;
-    }
-    if (isVirtualPath(tab.path)) {
-      // Pasting into an editable archive adds the sources with an archive
-      // edit (moves remove the originals afterwards).
-      startArchiveAdd(fileClipboard.op, fileClipboard.paths, tab.path);
-      return;
-    }
-    // Moving out of an archive is not supported; degrade to a copy so the
-    // originals stay in the archive.
-    const op =
-      fileClipboard.op === 'move' && fileClipboard.paths.some((p) => isVirtualPath(p))
-        ? 'copy'
-        : fileClipboard.op;
-    // Enqueue directly: conflicts and locked files are resolved by the queue
-    // prompt while the operation runs. A cut clipboard is cleared once the
-    // move succeeds.
-    const opId = uid();
-    void api.queueRun({ opId, op, sources: fileClipboard.paths, destDir: tab.path, mode: 'ask' });
-    if (op === 'move') {
-      register(opId, (res) => {
-        if (res.ok) {
-          setFileClipboard(null);
-        }
-      });
-    }
-  }, [fileClipboard, panels, side, addToast, startArchiveAdd, register, t]);
-
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
       mutate(s, (t) => ({
@@ -842,123 +556,29 @@ export default function App() {
   );
 
   const selectAll = useCallback(
-    (s: Side) => mutate(s, (t) => ({ ...t, selected: t.entries.map((e) => e.name) })),
+    (s: Side) =>
+      mutate(s, (t) => ({ ...t, selected: t.entries.map((e) => e.name) })),
     [mutate],
   );
 
   const clearSelection = useCallback(
-    (s: Side) => mutate(s, (t) => ({ ...t, selected: [], filter: '' })),
+    (s: Side) => mutate(s, (t) => ({ ...t, selected: [], filter: "" })),
     [mutate],
   );
-
-  const computeSize = useCallback(
-    (s: Side, allSelected: boolean) => {
-      const t = activeTabOf(panels[s]);
-      if (!t) {
-        return;
-      }
-      const paths =
-        allSelected && t.selected.length > 0
-          ? t.selected.map((n) => joinPath(t.path, n))
-          : (() => {
-              const row = rowsFor(panels[s])[t.cursor];
-              return row?.entry ? [joinPath(t.path, row.entry.name)] : [];
-            })();
-      if (paths.length === 0) {
-        return;
-      }
-      mutate(s, (tab) => ({ ...tab, computing: true, sizeInfo: null }));
-      api
-        .size(paths)
-        .then((res) => {
-          mutate(s, (tab) =>
-            tab.id === t.id
-              ? { ...tab, computing: false, sizeInfo: res.error ? null : res }
-              : tab,
-          );
-          if (res.error) {
-            addToast(res.error, 'error');
-          }
-        })
-        .catch((e: unknown) => {
-          mutate(s, (tab) => (tab.id === t.id ? { ...tab, computing: false } : tab));
-          addToast(String(e), 'error');
-        });
-    },
-    [mutate, panels, addToast],
-  );
-
-  const addBookmark = useCallback(
-    (b: Bookmark) => {
-      setBookmarks((prev) => [...prev, b]);
-      addToast(t('toast.bookmarkAdded'), 'info');
-    },
-    [addToast, t],
-  );
-
-  const removeBookmark = useCallback((id: string) => {
-    setBookmarks((prev) => prev.filter((b) => b.id !== id));
-  }, []);
 
   // saveLocations applies a new set of network locations: the backend drops
   // connections of removed or changed entries, and the drives list refreshes
   // so the pseudo-drives follow. Persistence happens via the config effect.
-  const saveLocations = useCallback(
-    (locs: NetLocation[]) => {
-      setLocations(locs);
-      if (isWails()) {
-        void api
-          .netSetLocations(locs)
-          .then(() => api.drives())
-          .then((d) => setDrives(d))
-          .catch(() => undefined);
-      }
-    },
-    [],
-  );
-
-  const bmCurrent = useCallback(() => {
-    addBookmark({ id: uid(), label: baseName(tab.path) || tab.path, path: tab.path });
-  }, [addBookmark, tab.path]);
-
-  // -------------------------------------------------------------- terminal
-
-  // panelDir is the real directory the terminal should start in: the panel's
-  // current folder (network locations and virtual paths fall back accordingly).
-  const cursorDir = useCallback(
-    (s: Side) => {
-      const panel = panels[s];
-      const current = activeTabOf(panel);
-      if (!current) {
-        return '';
-      }
-      const host = hostDirOf(current.path);
-      if (host) {
-        return host;
-      }
-      return isRemotePath(current.path) ? '' : current.path;
-    },
-    [panels],
-  );
-
-  const closeTerminal = useCallback((s: Side) => {
-    setTerminalOpen((prev) => (prev[s] ? { ...prev, [s]: false } : prev));
-    focusPanelBody(s);
-  }, []);
-
-  const toggleTerminal = useCallback(() => {
-    if (terminalOpen[side]) {
-      setTerminalOpen((prev) => ({ ...prev, [side]: false }));
-      focusPanelBody(side);
-    } else {
-      setTerminalOpen((prev) => ({ ...prev, [side]: true }));
+  const saveLocations = useCallback((locs: NetLocation[]) => {
+    setLocations(locs);
+    if (isWails()) {
+      void api
+        .netSetLocations(locs)
+        .then(() => api.drives())
+        .then((d) => setDrives(d))
+        .catch(() => undefined);
     }
-  }, [side, terminalOpen]);
-
-  const terminalHere = useCallback(() => {
-    setTerminalTick((prev) => ({ ...prev, [side]: prev[side] + 1 }));
-    setTerminalOpen((prev) => ({ ...prev, [side]: true }));
-  }, [side]);
+  }, []);
 
   // -------------------------------------------------------- keyboard core
 
@@ -987,7 +607,14 @@ export default function App() {
 
   useGlobalKeys({
     overlayOpen: Boolean(
-      viewer || diff || dialog || passwordPrompt || bookmarksOpen || drivesMenu || commandOpen || finderOpen,
+      viewer ||
+      diff ||
+      dialog ||
+      passwordPrompt ||
+      bookmarksOpen ||
+      drivesMenu ||
+      commandOpen ||
+      finderOpen,
     ),
     terminalOpen: terminalOpen.left || terminalOpen.right,
     side,
@@ -1065,10 +692,10 @@ export default function App() {
       return undefined;
     }
     const map: Record<string, string> = {};
-    dirDiff.leftOnly.forEach((n) => (map[n] = 'only'));
-    dirDiff.leftNewer.forEach((n) => (map[n] = 'newer'));
-    dirDiff.rightNewer.forEach((n) => (map[n] = 'older'));
-    dirDiff.different.forEach((n) => (map[n] = 'diff'));
+    dirDiff.leftOnly.forEach((n) => (map[n] = "only"));
+    dirDiff.leftNewer.forEach((n) => (map[n] = "newer"));
+    dirDiff.rightNewer.forEach((n) => (map[n] = "older"));
+    dirDiff.different.forEach((n) => (map[n] = "diff"));
     return map;
   }, [dirCompare, dirDiff]);
 
@@ -1077,10 +704,10 @@ export default function App() {
       return undefined;
     }
     const map: Record<string, string> = {};
-    dirDiff.rightOnly.forEach((n) => (map[n] = 'only'));
-    dirDiff.rightNewer.forEach((n) => (map[n] = 'newer'));
-    dirDiff.leftNewer.forEach((n) => (map[n] = 'older'));
-    dirDiff.different.forEach((n) => (map[n] = 'diff'));
+    dirDiff.rightOnly.forEach((n) => (map[n] = "only"));
+    dirDiff.rightNewer.forEach((n) => (map[n] = "newer"));
+    dirDiff.leftNewer.forEach((n) => (map[n] = "older"));
+    dirDiff.different.forEach((n) => (map[n] = "diff"));
     return map;
   }, [dirCompare, dirDiff]);
 
@@ -1088,7 +715,7 @@ export default function App() {
     const panel = panels[s];
     const t = activeTabOf(panel)!;
     const virtual = isVirtualPath(t.path);
-    const archivePath = virtual ? archiveFileOf(t.path) ?? '' : t.path;
+    const archivePath = virtual ? (archiveFileOf(t.path) ?? "") : t.path;
     return (
       <Panel
         key={s}
@@ -1096,10 +723,10 @@ export default function App() {
         panel={panel}
         active={side === s}
         drives={drives}
-        rows={s === 'left' ? leftRows : rightRows}
+        rows={s === "left" ? leftRows : rightRows}
         virtual={virtual}
         realPath={archivePath}
-        innerPath={virtual ? innerPathOf(t.path) : ''}
+        innerPath={virtual ? innerPathOf(t.path) : ""}
         onFocus={() => setSide(s)}
         onNavigate={(path) => void load(s, t.id, path)}
         onCursor={(index) => setCursor(s, index)}
@@ -1114,10 +741,10 @@ export default function App() {
         onNewTab={() => newTab(s)}
         onCloseTab={() => closeTab(s)}
         onSelectTab={(index) => selectTab(s, index)}
-        diffMap={s === 'left' ? leftDiffMap : rightDiffMap}
+        diffMap={s === "left" ? leftDiffMap : rightDiffMap}
         highlightNew={highlightNew}
         newItemHours={newItemHours}
-        filterRef={s === 'left' ? leftFilterRef : rightFilterRef}
+        filterRef={s === "left" ? leftFilterRef : rightFilterRef}
         pathEditTick={pathEditTick}
       />
     );
@@ -1129,21 +756,21 @@ export default function App() {
     goUp: () => goUp(side),
     editPath: () => setPathEditTick((x) => x + 1),
     switchPanel: () => setSide(otherSide),
-    focusLeft: () => setSide('left'),
-    focusRight: () => setSide('right'),
+    focusLeft: () => setSide("left"),
+    focusRight: () => setSide("right"),
     refresh: () => refresh(side),
     refreshBoth,
     find: () => setFinderOpen(true),
-    drivesLeft: () => setDrivesMenu('left'),
-    drivesRight: () => setDrivesMenu('right'),
+    drivesLeft: () => setDrivesMenu("left"),
+    drivesRight: () => setDrivesMenu("right"),
     newTab: () => newTab(side),
     closeTab: () => closeTab(side),
     nextTab: () => cycleTab(side, 1),
     prevTab: () => cycleTab(side, -1),
     view: () => openViewer(false),
     edit: () => openViewer(true),
-    copy: () => startCopyMove('copy', false),
-    move: () => startCopyMove('move', false),
+    copy: () => startCopyMove("copy", false),
+    move: () => startCopyMove("move", false),
     archive: startArchive,
     extractAll: () => startExtract(true),
     extractHere: () => startExtract(false),
@@ -1163,7 +790,7 @@ export default function App() {
     sort: (key) => sortBy(side, key),
     showBookmarks: () => setBookmarksOpen(true),
     addBookmark: bmCurrent,
-    showNetwork: () => setDialog({ kind: 'network' }),
+    showNetwork: () => setDialog({ kind: "network" }),
     setLang,
     setTheme,
     calcSize: () => computeSize(side, true),
@@ -1176,12 +803,16 @@ export default function App() {
     setNewItemHours: startSetNewItemHours,
   };
 
-  const commands = buildCommands(t, { lang, theme, terminalOpen: terminalOpen[side] }, commandActions);
+  const commands = buildCommands(
+    t,
+    { lang, theme, terminalOpen: terminalOpen[side] },
+    commandActions,
+  );
 
   return (
     <div className="app">
       <main className="panels">
-        {(['left', 'right'] as Side[]).map((s) => (
+        {(["left", "right"] as Side[]).map((s) => (
           <div className="panel-col" key={s}>
             {renderPanel(s)}
             <TerminalPanel
@@ -1195,7 +826,12 @@ export default function App() {
         ))}
       </main>
 
-      <OpsQueue ops={ops} progressOf={progressOf} prompt={prompt} onPrompt={setPrompt} />
+      <OpsQueue
+        ops={ops}
+        progressOf={progressOf}
+        prompt={prompt}
+        onPrompt={setPrompt}
+      />
 
       <HotkeyBar onOpenCommands={openCommands} />
 
@@ -1213,9 +849,7 @@ export default function App() {
         />
       ) : null}
 
-      {diff ? (
-        <DiffViewer state={diff} onClose={() => setDiff(null)} />
-      ) : null}
+      {diff ? <DiffViewer state={diff} onClose={() => setDiff(null)} /> : null}
 
       <DialogHost
         dialog={dialog}
@@ -1260,14 +894,17 @@ export default function App() {
           }}
           onAddNetwork={() => {
             setDrivesMenu(null);
-            setDialog({ kind: 'network' });
+            setDialog({ kind: "network" });
           }}
           onClose={() => setDrivesMenu(null)}
         />
       ) : null}
 
       {commandOpen ? (
-        <CommandPalette commands={commands} onClose={() => setCommandOpen(false)} />
+        <CommandPalette
+          commands={commands}
+          onClose={() => setCommandOpen(false)}
+        />
       ) : null}
 
       {finderOpen ? (
@@ -1289,7 +926,7 @@ export default function App() {
             setPasswordPrompt(null);
           }}
           onCancel={() => {
-            void api.resolvePassword(passwordPrompt.id, '');
+            void api.resolvePassword(passwordPrompt.id, "");
             setPasswordPrompt(null);
           }}
         />
