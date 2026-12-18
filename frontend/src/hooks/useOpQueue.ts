@@ -5,8 +5,12 @@
 // register/whenDone.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onCopyConflict, onCopyError, onDeleteError, onProgress, onQueue } from '../api';
+import { api, onCopyConflict, onCopyError, onDeleteError, onProgress, onQueue } from '../api';
 import type { CopyConflictEvent, CopyErrorEvent, DeleteErrorEvent, OpResult, Progress, QueuedOp } from '../types';
+
+// How long finished operations linger in the panel once nothing is active
+// before the panel clears itself and closes.
+const AUTO_CLOSE_MS = 5000;
 
 // The prompt of the running operation, waiting for a user decision.
 export type OpPrompt =
@@ -78,6 +82,20 @@ export function useOpQueue({ onFinished }: UseOpQueueOptions = {}) {
       });
     });
   }, []);
+
+  // Auto-close the docked panel: once no operation is queued or running, drop
+  // the finished entries after a short delay so the panel disappears on its
+  // own. Queueing a new operation clears the timer and keeps the panel open.
+  useEffect(() => {
+    const active = ops.some((o) => o.state === 'queued' || o.state === 'running');
+    if (active || ops.length === 0) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void api.clearFinishedOps();
+    }, AUTO_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [ops]);
 
   // Per-operation progress, merged by opId.
   useEffect(() => {
