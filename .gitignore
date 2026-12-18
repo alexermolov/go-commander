@@ -1,5 +1,6 @@
 build/bin
 build/windows/installer/wails_tools.nsh
+build/icon/tmp
 node_modules
 frontend/node_modules
 frontend/dist
