@@ -5,17 +5,15 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { api, isWails, onPasswordRequest } from "./api";
+import { api, isWails } from "./api";
 import { useI18n } from "./i18n";
 import { applyTheme, detectTheme, persistTheme } from "./theme";
 import type { Theme } from "./theme";
-import Panel from "./components/Panel";
-import TerminalPanel from "./components/TerminalPanel";
+import PanelColumn from "./components/PanelColumn";
 import Viewer from "./components/Viewer";
 import DiffViewer from "./components/DiffViewer";
 import Finder from "./components/Finder";
 import DialogHost from "./components/DialogHost";
-import type { Dialog } from "./components/DialogHost";
 import HotkeyBar from "./components/HotkeyBar";
 import {
   BookmarksMenu,
@@ -34,7 +32,6 @@ import type {
   FoundEntry,
   NetLocation,
   OpResult,
-  PasswordPromptEvent,
   QueuedOp,
   Session,
   Side,
@@ -42,11 +39,9 @@ import type {
   DiffState,
 } from "./types";
 import {
-  archiveFileOf,
   baseName,
   formatCount,
   formatSize,
-  innerPathOf,
   isEditableArchiveVirtualPath,
   isVirtualPath,
   joinPath,
@@ -56,8 +51,9 @@ import {
 import { activeTabOf, buildPanel, rowsFor } from "./lib/panelState";
 import { cursorRowClientPoint } from "./lib/dom";
 import { buildCommands } from "./lib/commands";
-import type { CommandActions } from "./lib/commands";
 import { useGlobalKeys } from "./hooks/useGlobalKeys";
+import { useCommandActions } from "./hooks/useCommandActions";
+import { useDialogs } from "./hooks/useDialogs";
 import { usePanelNavigation } from "./hooks/usePanelNavigation";
 import { useSessionPersistence } from "./hooks/useSessionPersistence";
 import { useFsWatch } from "./hooks/useFsWatch";
@@ -112,9 +108,8 @@ export default function App() {
     const v = localStorage.getItem("gc.newItemHours");
     return v ? parseInt(v, 10) : 24;
   });
-  const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [passwordPrompt, setPasswordPrompt] =
-    useState<PasswordPromptEvent | null>(null);
+  const { dialog, setDialog, passwordPrompt, submitPassword, cancelPassword } =
+    useDialogs();
   const [locations, setLocations] = useState<NetLocation[]>([]);
   const [drivesMenu, setDrivesMenu] = useState<Side | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -125,10 +120,6 @@ export default function App() {
   const [toasts, addToast] = useToastState();
   const { t, lang, setLang } = useI18n();
   const [theme, setTheme] = useState<Theme>(() => detectTheme());
-  const [fileClipboard, setFileClipboard] = useState<{
-    paths: string[];
-    op: "copy" | "move";
-  } | null>(null);
 
   const {
     bookmarks,
@@ -137,7 +128,7 @@ export default function App() {
     setBookmarksOpen,
     addBookmark,
     removeBookmark,
-    addCurrent: bmCurrent,
+    addCurrent,
   } = useBookmarks({ addToast, t, currentPath: tab.path });
 
   const {
@@ -167,16 +158,6 @@ export default function App() {
     applyTheme(theme);
     persistTheme(theme);
   }, [theme]);
-
-  // Archive password prompts (7z/rar) arrive while a read operation is
-  // blocked; they are answered through a modal rendered above everything
-  // else, without disturbing any dialog that is already open.
-  useEffect(() => {
-    if (!isWails()) {
-      return;
-    }
-    return onPasswordRequest((e) => setPasswordPrompt(e));
-  }, []);
 
   // Bootstrap: config, drives, initial directories.
   useEffect(() => {
@@ -381,8 +362,6 @@ export default function App() {
     addToast,
     t,
     setDialog,
-    fileClipboard,
-    setFileClipboard,
     whenDone,
     register,
   });
@@ -633,7 +612,7 @@ export default function App() {
       cycleTab,
       newTab,
       closeTab,
-      addBookmarkCurrent: bmCurrent,
+      addBookmarkCurrent: addCurrent,
       clearSelection,
       selectAll,
       refresh,
@@ -711,97 +690,52 @@ export default function App() {
     return map;
   }, [dirCompare, dirDiff]);
 
-  const renderPanel = (s: Side) => {
-    const panel = panels[s];
-    const t = activeTabOf(panel)!;
-    const virtual = isVirtualPath(t.path);
-    const archivePath = virtual ? (archiveFileOf(t.path) ?? "") : t.path;
-    return (
-      <Panel
-        key={s}
-        side={s}
-        panel={panel}
-        active={side === s}
-        drives={drives}
-        rows={s === "left" ? leftRows : rightRows}
-        virtual={virtual}
-        realPath={archivePath}
-        innerPath={virtual ? innerPathOf(t.path) : ""}
-        onFocus={() => setSide(s)}
-        onNavigate={(path) => void load(s, t.id, path)}
-        onCursor={(index) => setCursor(s, index)}
-        onActivateRow={(row) => activateRow(s, row)}
-        onToggleSelect={(name) => toggleSelect(s, name)}
-        onContextMenuRow={(row, e) => openRowContextMenu(s, row, e)}
-        onSort={(key) => sortBy(s, key)}
-        onFilter={(value) => setFilter(s, value)}
-        onToggleHidden={() => toggleHidden(s)}
-        onRowDragStart={(row, e) => handleRowDragStart(s, row, e)}
-        onDropRow={(row, e) => handleDropRow(s, row, e)}
-        onNewTab={() => newTab(s)}
-        onCloseTab={() => closeTab(s)}
-        onSelectTab={(index) => selectTab(s, index)}
-        diffMap={s === "left" ? leftDiffMap : rightDiffMap}
-        highlightNew={highlightNew}
-        newItemHours={newItemHours}
-        filterRef={s === "left" ? leftFilterRef : rightFilterRef}
-        pathEditTick={pathEditTick}
-      />
-    );
-  };
-
   // Command palette actions. Built fresh each render so the entries always
   // close over the current handlers, active side and language.
-  const commandActions: CommandActions = {
-    goUp: () => goUp(side),
-    editPath: () => setPathEditTick((x) => x + 1),
-    switchPanel: () => setSide(otherSide),
-    focusLeft: () => setSide("left"),
-    focusRight: () => setSide("right"),
-    refresh: () => refresh(side),
+  const commandActions = useCommandActions({
+    side,
+    otherSide,
+    setSide,
+    goUp,
+    refresh,
     refreshBoth,
-    find: () => setFinderOpen(true),
-    drivesLeft: () => setDrivesMenu("left"),
-    drivesRight: () => setDrivesMenu("right"),
-    newTab: () => newTab(side),
-    closeTab: () => closeTab(side),
-    nextTab: () => cycleTab(side, 1),
-    prevTab: () => cycleTab(side, -1),
-    view: () => openViewer(false),
-    edit: () => openViewer(true),
-    copy: () => startCopyMove("copy", false),
-    move: () => startCopyMove("move", false),
-    archive: startArchive,
-    extractAll: () => startExtract(true),
-    extractHere: () => startExtract(false),
-    newFolder: startMkdir,
-    newFile: startNewFile,
-    rename: startRename,
-    bulkRename: startBulkRename,
-    del: startDelete,
-    properties: startProperties,
-    copyPath: () => void copyPaths(false),
-    copyName: () => void copyPaths(true),
-    contextMenu: openCursorContextMenu,
-    toggleTerminal,
-    terminalHere,
-    selectAll: () => selectAll(side),
-    clearSelection: () => clearSelection(side),
-    sort: (key) => sortBy(side, key),
-    showBookmarks: () => setBookmarksOpen(true),
-    addBookmark: bmCurrent,
-    showNetwork: () => setDialog({ kind: "network" }),
+    newTab,
+    closeTab,
+    cycleTab,
+    sortBy,
+    selectAll,
+    clearSelection,
+    toggleHidden,
+    computeSize,
+    setPathEditTick,
+    setFinderOpen,
+    setDrivesMenu,
+    setDialog,
+    setBookmarksOpen,
+    setDirCompare,
+    setHighlightNew,
     setLang,
     setTheme,
-    calcSize: () => computeSize(side, true),
-    toggleHidden: () => toggleHidden(side),
-    selectForCompare: startSelectForCompare,
-    compareForSelected: startCompareForSelected,
-    syncDirs: startSync,
-    toggleDirCompare: () => setDirCompare((v) => !v),
-    toggleHighlightNew: () => setHighlightNew((v) => !v),
-    setNewItemHours: startSetNewItemHours,
-  };
+    openViewer,
+    startCopyMove,
+    startArchive,
+    startExtract,
+    startMkdir,
+    startNewFile,
+    startRename,
+    startBulkRename,
+    startDelete,
+    startProperties,
+    copyPaths,
+    openCursorContextMenu,
+    toggleTerminal,
+    terminalHere,
+    addCurrent,
+    startSelectForCompare,
+    startCompareForSelected,
+    startSync,
+    startSetNewItemHours,
+  });
 
   const commands = buildCommands(
     t,
@@ -813,16 +747,38 @@ export default function App() {
     <div className="app">
       <main className="panels">
         {(["left", "right"] as Side[]).map((s) => (
-          <div className="panel-col" key={s}>
-            {renderPanel(s)}
-            <TerminalPanel
-              open={terminalOpen[s]}
-              cwd={cursorDir(s)}
-              restartTick={terminalTick[s]}
-              onClose={() => closeTerminal(s)}
-              onToast={addToast}
-            />
-          </div>
+          <PanelColumn
+            key={s}
+            side={s}
+            panel={panels[s]}
+            active={side === s}
+            drives={drives}
+            rows={s === "left" ? leftRows : rightRows}
+            diffMap={s === "left" ? leftDiffMap : rightDiffMap}
+            highlightNew={highlightNew}
+            newItemHours={newItemHours}
+            filterRef={s === "left" ? leftFilterRef : rightFilterRef}
+            pathEditTick={pathEditTick}
+            terminalOpen={terminalOpen[s]}
+            terminalCwd={cursorDir(s)}
+            terminalTick={terminalTick[s]}
+            load={load}
+            setSide={setSide}
+            setCursor={setCursor}
+            activateRow={activateRow}
+            toggleSelect={toggleSelect}
+            openRowContextMenu={openRowContextMenu}
+            sortBy={sortBy}
+            setFilter={setFilter}
+            toggleHidden={toggleHidden}
+            handleRowDragStart={handleRowDragStart}
+            handleDropRow={handleDropRow}
+            newTab={newTab}
+            closeTab={closeTab}
+            selectTab={selectTab}
+            closeTerminal={closeTerminal}
+            onToast={addToast}
+          />
         ))}
       </main>
 
@@ -921,14 +877,8 @@ export default function App() {
       {passwordPrompt ? (
         <PasswordDialog
           name={passwordPrompt.name}
-          onSubmit={(pw) => {
-            void api.resolvePassword(passwordPrompt.id, pw);
-            setPasswordPrompt(null);
-          }}
-          onCancel={() => {
-            void api.resolvePassword(passwordPrompt.id, "");
-            setPasswordPrompt(null);
-          }}
+          onSubmit={submitPassword}
+          onCancel={cancelPassword}
         />
       ) : null}
 

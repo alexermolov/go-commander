@@ -3,7 +3,7 @@
 // delete, rename, properties, sync and the file clipboard (copy/cut/paste).
 // Paths come from the cursor row or the active tab's selection.
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { api, copyText } from '../api';
 import type { Dialog } from '../components/DialogHost';
@@ -40,8 +40,6 @@ export interface FileActionsOptions {
   addToast: (text: string, kind?: 'info' | 'error') => void;
   t: I18nValue['t'];
   setDialog: Dispatch<SetStateAction<Dialog | null>>;
-  fileClipboard: FileClipboard | null;
-  setFileClipboard: Dispatch<SetStateAction<FileClipboard | null>>;
   whenDone: (opId: string) => Promise<OpResult>;
   register: (opId: string, cb: (res: OpResult) => void) => void;
 }
@@ -74,12 +72,14 @@ export function useFileActions({
   addToast,
   t,
   setDialog,
-  fileClipboard,
-  setFileClipboard,
   whenDone,
   register,
 }: FileActionsOptions): FileActions {
   const otherSide: Side = side === 'left' ? 'right' : 'left';
+
+  // The file clipboard (paths captured by copy/cut) is private to this hook:
+  // only the copy/cut/paste actions read or reset it.
+  const [fileClipboard, setFileClipboard] = useState<FileClipboard | null>(null);
 
   const cursorEntry = useCallback((): CursorEntry | null => {
     const t = activeTabOf(panels[side]);
