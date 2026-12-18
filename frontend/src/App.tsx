@@ -28,6 +28,7 @@ import type {
   PasswordPromptEvent,
   QueuedOp,
   Session,
+  SessionTab,
   Side,
   SortKey,
   TabState,
@@ -37,6 +38,7 @@ import type {
 import {
   archiveFileOf,
   baseName,
+  driveRootOf,
   formatCount,
   formatSize,
   hostDirOf,
@@ -64,6 +66,37 @@ import { cursorRowClientPoint, focusPanelBody } from './lib/dom';
 import { buildCommands } from './lib/commands';
 import type { CommandActions } from './lib/commands';
 import { useGlobalKeys } from './hooks/useGlobalKeys';
+
+// pickDefaultDrive chooses a sensible fallback location when a saved path can
+// no longer be reached: a fixed drive first, then any listed drive.
+function pickDefaultDrive(drives: Drive[]): string | null {
+  const fixed = drives.find((d) => d.kind === 'fixed');
+  if (fixed) {
+    return fixed.path;
+  }
+  return drives.length > 0 ? drives[0].path : null;
+}
+
+// resolveStartPath returns a usable start directory for a saved session path:
+// the path itself while it still exists, otherwise the root of its drive when
+// that drive is available, otherwise the default drive.
+async function resolveStartPath(path: string, drives: Drive[], fallback: string): Promise<string> {
+  if (!isWails() || !path) {
+    return path || fallback;
+  }
+  try {
+    if (await api.exists(path)) {
+      return path;
+    }
+  } catch {
+    // ignore and fall back to drive resolution
+  }
+  const root = driveRootOf(path);
+  if (root && drives.some((d) => d.path.toLowerCase() === root.toLowerCase())) {
+    return root;
+  }
+  return fallback;
+}
 
 // --------------------------------------------------------------------- app
 
@@ -215,6 +248,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       let home = 'C:\\';
+      let drives: Drive[] = [];
       let cfg: AppConfig = { bookmarks: [] };
       try {
         if (isWails()) {
@@ -225,7 +259,8 @@ export default function App() {
           const locs = cfg.locations ?? [];
           await api.netSetLocations(locs);
           setLocations(locs);
-          setDrives(await api.drives());
+          drives = await api.drives();
+          setDrives(drives);
         }
       } catch {
         // standalone browser mode: keep defaults
@@ -235,11 +270,28 @@ export default function App() {
       const sess: Session | undefined = cfg.session;
       const leftSess = sess?.left ?? [];
       const rightSess = sess?.right ?? [];
-      const leftPath = leftSess.find((t) => t.path)?.path ?? home;
-      const rightPath = rightSess.find((t) => t.path)?.path ?? leftPath;
+      const defaultDrive = pickDefaultDrive(drives) ?? home;
+      // A remembered directory may have been deleted or live on a drive that
+      // is no longer present; resolve each saved tab so startup never lands
+      // on a missing path.
+      const sanitizeTabs = async (tabs: SessionTab[]): Promise<SessionTab[]> =>
+        Promise.all(
+          tabs.map(async (t) => {
+            if (!t.path) {
+              return t;
+            }
+            const resolved = await resolveStartPath(t.path, drives, defaultDrive);
+            return resolved === t.path ? t : { ...t, path: resolved };
+          }),
+        );
+      const leftTabs = isWails() ? await sanitizeTabs(leftSess) : leftSess;
+      const rightTabs = isWails() ? await sanitizeTabs(rightSess) : rightSess;
 
-      const left = buildPanel(leftSess, leftPath);
-      const right = buildPanel(rightSess, rightPath);
+      const leftPath = leftTabs.find((t) => t.path)?.path ?? home;
+      const rightPath = rightTabs.find((t) => t.path)?.path ?? leftPath;
+
+      const left = buildPanel(leftTabs, leftPath);
+      const right = buildPanel(rightTabs, rightPath);
       left.active = Math.min(sess?.activeLeft ?? 0, left.tabs.length - 1);
       right.active = Math.min(sess?.activeRight ?? 0, right.tabs.length - 1);
 

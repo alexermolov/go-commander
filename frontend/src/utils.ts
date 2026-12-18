@@ -40,6 +40,13 @@ export function isSep(ch: string): boolean {
   return ch === '/' || ch === '\\';
 }
 
+// driveRootOf returns the drive root of a real Windows path, e.g. "C:\\" for
+// "C:\\dir\\file", or null for remote and non-Windows paths.
+export function driveRootOf(p: string): string | null {
+  const m = p.match(/^([A-Za-z]):[\\/]/);
+  return m ? `${m[1].toUpperCase()}:\\` : null;
+}
+
 export function baseName(p: string): string {
   if (isRemotePath(p)) {
     const root = remoteRoot(p);
