@@ -5,8 +5,8 @@
 // object literal.
 
 import type { Dispatch, SetStateAction } from 'react';
-import type { Dialog } from '../components/DialogHost';
 import type { CommandActions } from '../lib/commands';
+import { useDialogsStore } from '../store/dialogsStore';
 import type { Side, SortKey } from '../types';
 
 export interface CommandActionsOptions {
@@ -27,7 +27,6 @@ export interface CommandActionsOptions {
   setPathEditTick: Dispatch<SetStateAction<number>>;
   setFinderOpen: Dispatch<SetStateAction<boolean>>;
   setDrivesMenu: Dispatch<SetStateAction<Side | null>>;
-  setDialog: Dispatch<SetStateAction<Dialog | null>>;
   setBookmarksOpen: Dispatch<SetStateAction<boolean>>;
   setDirCompare: Dispatch<SetStateAction<boolean>>;
   setHighlightNew: Dispatch<SetStateAction<boolean>>;
@@ -73,7 +72,6 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
     setPathEditTick,
     setFinderOpen,
     setDrivesMenu,
-    setDialog,
     setBookmarksOpen,
     setDirCompare,
     setHighlightNew,
@@ -99,6 +97,8 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
     startSync,
     startSetNewItemHours,
   } = opts;
+
+  const setDialog = useDialogsStore((s) => s.setDialog);
 
   return {
     goUp: () => goUp(side),

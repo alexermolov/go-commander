@@ -22,16 +22,10 @@ import {
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { handleModalKeyDown } from '../hooks/modalKeys';
-import type { OpPrompt } from '../hooks/useOpQueue';
-import type { Progress, QueuedOp } from '../types';
+import { useOpsStore } from '../store/opsStore';
+import type { OpPrompt } from '../store/opsStore';
+import type { QueuedOp } from '../types';
 import { baseName, formatCount, formatDate, formatSize } from '../utils';
-
-interface OpsQueueProps {
-  ops: QueuedOp[];
-  progressOf: (opId: string) => Progress | undefined;
-  prompt: OpPrompt | null;
-  onPrompt: (prompt: OpPrompt | null) => void;
-}
 
 const KIND_ICON = {
   copy: Copy,
@@ -90,8 +84,9 @@ function stateLabelKey(op: QueuedOp, paused: boolean):
   }
 }
 
-function OpRow({ op, progress }: { op: QueuedOp; progress?: Progress }) {
+function OpRow({ op }: { op: QueuedOp }) {
   const { t, tn } = useI18n();
+  const progress = useOpsStore((s) => s.progress[op.opId]);
   const Icon = KIND_ICON[op.kind] ?? Copy;
   const running = op.state === 'running';
   const paused = Boolean(running && progress?.paused);
@@ -342,8 +337,11 @@ function OpPromptModal({ prompt, onDone }: { prompt: OpPrompt; onDone: () => voi
   );
 }
 
-export default function OpsQueue({ ops, progressOf, prompt, onPrompt }: OpsQueueProps) {
+export default function OpsQueue() {
   const { t } = useI18n();
+  const ops = useOpsStore((s) => s.ops);
+  const prompt = useOpsStore((s) => s.prompt);
+  const setPrompt = useOpsStore((s) => s.setPrompt);
   const [collapsed, setCollapsed] = useState(false);
   if (ops.length === 0 && !prompt) {
     return null;
@@ -379,13 +377,13 @@ export default function OpsQueue({ ops, progressOf, prompt, onPrompt }: OpsQueue
           {!collapsed ? (
             <div className="ops-queue-list">
               {ops.map((op) => (
-                <OpRow key={op.opId} op={op} progress={progressOf(op.opId)} />
+                <OpRow key={op.opId} op={op} />
               ))}
             </div>
           ) : null}
         </div>
       ) : null}
-      {prompt ? <OpPromptModal prompt={prompt} onDone={() => onPrompt(null)} /> : null}
+      {prompt ? <OpPromptModal prompt={prompt} onDone={() => setPrompt(null)} /> : null}
     </>
   );
 }

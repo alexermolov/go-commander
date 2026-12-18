@@ -3,10 +3,10 @@
 // startArchiveAdd; everything else opens the copy/move dialog.
 
 import { useCallback, useEffect, useRef } from 'react';
-import type { Dispatch, DragEvent, SetStateAction } from 'react';
+import type { DragEvent } from 'react';
 import { isWails, onFileDrop } from '../api';
-import type { Dialog } from '../components/DialogHost';
 import { COMMANDER_MIME, type Row } from '../components/FileTable';
+import { useDialogsStore } from '../store/dialogsStore';
 import type { PanelState, Side } from '../types';
 import { activeTabOf } from '../lib/panelState';
 import { hostDirOf, isEditableArchiveDir, isVirtualPath, joinPath } from '../utils';
@@ -15,7 +15,6 @@ export interface DragAndDropOptions {
   panels: Record<Side, PanelState>;
   side: Side;
   startArchiveAdd: (op: 'copy' | 'move', sources: string[], destDir: string) => void;
-  setDialog: Dispatch<SetStateAction<Dialog | null>>;
 }
 
 export interface DragAndDropHandlers {
@@ -27,8 +26,8 @@ export function useDragAndDrop({
   panels,
   side,
   startArchiveAdd,
-  setDialog,
 }: DragAndDropOptions): DragAndDropHandlers {
+  const setDialog = useDialogsStore((s) => s.setDialog);
   const panelsRef = useRef(panels);
   panelsRef.current = panels;
   const sideRef = useRef<Side>(side);

@@ -4,10 +4,10 @@
 // Paths come from the cursor row or the active tab's selection.
 
 import { useCallback, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
 import { api, copyText } from '../api';
-import type { Dialog } from '../components/DialogHost';
 import type { I18nValue } from '../i18n';
+import { useDialogsStore } from '../store/dialogsStore';
+import { useOpsStore } from '../store/opsStore';
 import type { OpResult, PanelState, Side, TabState } from '../types';
 import { activeTabOf, rowsFor } from '../lib/panelState';
 import {
@@ -39,9 +39,6 @@ export interface FileActionsOptions {
   otherTab: TabState | undefined;
   addToast: (text: string, kind?: 'info' | 'error') => void;
   t: I18nValue['t'];
-  setDialog: Dispatch<SetStateAction<Dialog | null>>;
-  whenDone: (opId: string) => Promise<OpResult>;
-  register: (opId: string, cb: (res: OpResult) => void) => void;
 }
 
 export interface FileActions {
@@ -71,11 +68,13 @@ export function useFileActions({
   otherTab,
   addToast,
   t,
-  setDialog,
-  whenDone,
-  register,
 }: FileActionsOptions): FileActions {
   const otherSide: Side = side === 'left' ? 'right' : 'left';
+  // Dialog opening and queue completion come from the global stores, so these
+  // actions need no setters or waiters passed in from App.
+  const setDialog = useDialogsStore((s) => s.setDialog);
+  const whenDone = useOpsStore((s) => s.whenDone);
+  const register = useOpsStore((s) => s.register);
 
   // The file clipboard (paths captured by copy/cut) is private to this hook:
   // only the copy/cut/paste actions read or reset it.

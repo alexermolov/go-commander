@@ -24,7 +24,8 @@ import {
 import { CommandPalette } from "./components/CommandPalette";
 import { PasswordDialog } from "./components/dialogs";
 import OpsQueue from "./components/OpsQueue";
-import { useOpQueue } from "./hooks/useOpQueue";
+import { useDialogsStore } from "./store/dialogsStore";
+import { onOpFinished } from "./store/opsStore";
 import type { Row } from "./components/FileTable";
 import type {
   AppConfig,
@@ -53,7 +54,6 @@ import { cursorRowClientPoint } from "./lib/dom";
 import { buildCommands } from "./lib/commands";
 import { useGlobalKeys } from "./hooks/useGlobalKeys";
 import { useCommandActions } from "./hooks/useCommandActions";
-import { useDialogs } from "./hooks/useDialogs";
 import { usePanelNavigation } from "./hooks/usePanelNavigation";
 import { useSessionPersistence } from "./hooks/useSessionPersistence";
 import { useFsWatch } from "./hooks/useFsWatch";
@@ -108,8 +108,11 @@ export default function App() {
     const v = localStorage.getItem("gc.newItemHours");
     return v ? parseInt(v, 10) : 24;
   });
-  const { dialog, setDialog, passwordPrompt, submitPassword, cancelPassword } =
-    useDialogs();
+  const setDialog = useDialogsStore((s) => s.setDialog);
+  const dialog = useDialogsStore((s) => s.dialog);
+  const passwordPrompt = useDialogsStore((s) => s.passwordPrompt);
+  const submitPassword = useDialogsStore((s) => s.submitPassword);
+  const cancelPassword = useDialogsStore((s) => s.cancelPassword);
   const [locations, setLocations] = useState<NetLocation[]>([]);
   const [drivesMenu, setDrivesMenu] = useState<Side | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -331,11 +334,10 @@ export default function App() {
     [addToast, t, refreshBoth],
   );
 
-  // The backend operation queue: state snapshot, per-op progress and the
-  // prompt of the running operation, rendered as a docked panel below the
-  // file panels.
-  const opQueue = useOpQueue({ onFinished: handleOpFinished });
-  const { ops, progressOf, prompt, setPrompt, register, whenDone } = opQueue;
+  // The backend operation queue lives in the ops store and is rendered by
+  // <OpsQueue/> directly. App only reacts to finished operations to resync the
+  // panels and toast the outcome.
+  useEffect(() => onOpFinished(handleOpFinished), [handleOpFinished]);
 
   const {
     cursorEntry,
@@ -361,9 +363,6 @@ export default function App() {
     otherTab,
     addToast,
     t,
-    setDialog,
-    whenDone,
-    register,
   });
 
   // -------------------------------------------------------------- actions
@@ -649,7 +648,6 @@ export default function App() {
     panels,
     side,
     startArchiveAdd,
-    setDialog,
   });
 
   // ------------------------------------------------------------- rendering
@@ -710,7 +708,6 @@ export default function App() {
     setPathEditTick,
     setFinderOpen,
     setDrivesMenu,
-    setDialog,
     setBookmarksOpen,
     setDirCompare,
     setHighlightNew,
@@ -782,12 +779,7 @@ export default function App() {
         ))}
       </main>
 
-      <OpsQueue
-        ops={ops}
-        progressOf={progressOf}
-        prompt={prompt}
-        onPrompt={setPrompt}
-      />
+      <OpsQueue />
 
       <HotkeyBar onOpenCommands={openCommands} />
 
@@ -808,18 +800,11 @@ export default function App() {
       {diff ? <DiffViewer state={diff} onClose={() => setDiff(null)} /> : null}
 
       <DialogHost
-        dialog={dialog}
         dir={tab.path}
         locations={locations}
-        onClose={() => setDialog(null)}
         onRefresh={() => refresh(side)}
         onRefreshBoth={refreshBoth}
         onFocusName={focusOnName}
-        onOpEnqueued={(opId, after) => {
-          if (after) {
-            register(opId, after);
-          }
-        }}
         onOpenViewer={setViewer}
         onToast={addToast}
         onSetNewItemHours={(h) => setNewItemHours(h)}

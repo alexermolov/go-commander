@@ -17,6 +17,8 @@ import {
 import type { BulkRenameEntry } from './dialogs';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { useDialogsStore } from '../store/dialogsStore';
+import { useOpsStore } from '../store/opsStore';
 import type { NetLocation, OpResult, ViewerState } from '../types';
 import {
   archiveFileOf,
@@ -46,16 +48,12 @@ export type Dialog =
   | { kind: 'newitemhours'; defaultValue: string };
 
 interface DialogHostProps {
-  dialog: Dialog | null;
   /** Directory new entries are created in and renames happen relative to. */
   dir: string;
   locations: NetLocation[];
-  onClose: () => void;
   onRefresh: () => void;
   onRefreshBoth: () => Promise<void>;
   onFocusName?: (name: string) => Promise<void>;
-  /** Registers a queued op id, optionally with a completion callback. */
-  onOpEnqueued: (opId: string, after?: (res: OpResult) => void) => void;
   onOpenViewer: (state: ViewerState) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
   onSetNewItemHours: (hours: number) => void;
@@ -63,20 +61,27 @@ interface DialogHostProps {
 }
 
 export default function DialogHost({
-  dialog,
   dir,
   locations,
-  onClose,
   onRefresh,
   onRefreshBoth,
   onFocusName,
-  onOpEnqueued,
   onOpenViewer,
   onToast,
   onSetNewItemHours,
   onSaveLocations,
 }: DialogHostProps) {
   const { t } = useI18n();
+  // The active dialog and its closer live in the store, so callers only need to
+  // open a dialog (setDialog) without passing a close handler down here.
+  const dialog = useDialogsStore((s) => s.dialog);
+  const onClose = useDialogsStore((s) => s.closeDialog);
+  // Registers a queued op id, optionally with a completion callback.
+  const onOpEnqueued = (opId: string, after?: (res: OpResult) => void) => {
+    if (after) {
+      useOpsStore.getState().register(opId, after);
+    }
+  };
 
   const onCreateFolder = async (value: string) => {
     const target = joinPath(dir, value);
