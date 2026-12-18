@@ -351,6 +351,9 @@ export interface ViewerState {
   name: string;
   edit: boolean;
   virtual: boolean;
+  searchText?: string;
+  caseSensitive?: boolean;
+  regexp?: boolean;
 }
 
 export interface CompareFile {

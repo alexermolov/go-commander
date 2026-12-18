@@ -4,7 +4,7 @@
 // operation. Only one operation runs at a time, so a single prompt slot is
 // enough.
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -218,6 +218,18 @@ function OpPromptModal({ prompt, onDone }: { prompt: OpPrompt; onDone: () => voi
   const { t } = useI18n();
   const [applyAll, setApplyAll] = useState(false);
   const modalRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const modal = modalRef.current;
+    if (!modal) return;
+    const list = Array.from(
+      modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const focusTarget = list.find((el) => el.tagName === 'BUTTON') ?? list[0];
+    focusTarget?.focus();
+  }, [prompt.event.opId]);
 
   if (prompt.kind === 'conflict') {
     const e = prompt.event;

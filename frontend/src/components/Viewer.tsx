@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { Compartment, EditorState } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { openSearchPanel } from '@codemirror/search';
+import { openSearchPanel, SearchQuery, setSearchQuery } from '@codemirror/search';
 import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
@@ -490,6 +490,16 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     });
     viewRef.current = view;
     view.focus();
+
+    if (state.searchText) {
+      const query = new SearchQuery({
+        search: state.searchText,
+        caseSensitive: state.caseSensitive,
+        regexp: state.regexp,
+      });
+      view.dispatch({ effects: setSearchQuery.of(query) });
+      openSearchPanel(view);
+    }
 
     const desc = LanguageDescription.matchFilename(languages, state.name);
     if (desc) {

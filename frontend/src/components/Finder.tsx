@@ -10,7 +10,13 @@ interface Props {
   selectedRoots?: string[];
   onClose: () => void;
   onOpen: (entry: FoundEntry) => void;
-  onOpenFile: (entry: FoundEntry, edit: boolean) => void;
+  onOpenFile: (
+    entry: FoundEntry,
+    edit: boolean,
+    searchText?: string,
+    caseSensitive?: boolean,
+    regexp?: boolean,
+  ) => void;
   focusSignal?: number;
 }
 
@@ -283,11 +289,11 @@ export default function Finder({
         rootRef.current,
         useSelectedRef.current,
         maskRef.current,
+        textRef.current,
         recursiveRef.current,
         caseRef.current,
         regexRef.current,
         archivesRef.current,
-        textRef.current,
         minSizeRef.current,
         maxSizeRef.current,
         minDateRef.current,
@@ -333,7 +339,7 @@ export default function Finder({
       e.stopPropagation();
       const hit = entries[active];
       if (hit && !hit.isDir) {
-        onOpenFile(hit, e.key === "F4");
+        onOpenFile(hit, e.key === "F4", text.trim(), caseSensitive, regex);
       }
       return;
     }

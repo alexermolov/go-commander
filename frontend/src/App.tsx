@@ -179,7 +179,7 @@ export default function App() {
       s: Side,
       tabId: string,
       path: string,
-      opts: { push?: boolean; histIndex?: number; showHidden?: boolean } = {},
+      opts: { push?: boolean; histIndex?: number; showHidden?: boolean; focusName?: string } = {},
     ) => {
       const pushing = opts.push !== false;
       const sh =
@@ -216,10 +216,18 @@ export default function App() {
             const parentRow = parentOf(path) ? 1 : 0;
             const count = parentRow + entries.length;
             const remembered = t.cursorMem[path];
-            const nextCursor =
+            const maxIndex = Math.max(0, count - 1);
+            let nextCursor =
               remembered !== undefined
-                ? Math.max(parentRow, Math.min(remembered, Math.max(parentRow, count - 1)))
-                : parentRow;
+                ? Math.max(0, Math.min(remembered, maxIndex))
+                : Math.min(parentRow, maxIndex);
+            if (opts.focusName) {
+              const sorted = sortEntries(entries, t.sort.key, t.sort.dir);
+              const idx = sorted.findIndex((e) => e.name === opts.focusName);
+              if (idx >= 0) {
+                nextCursor = idx + parentRow;
+              }
+            }
             return {
               ...t,
               entries,
@@ -418,7 +426,13 @@ export default function App() {
   // openFoundFile shows a search hit in the viewer without closing the finder
   // (F3 to view, F4 to edit), mirroring Total Commander.
   const openFoundFile = useCallback(
-    (entry: FoundEntry, edit: boolean) => {
+    (
+      entry: FoundEntry,
+      edit: boolean,
+      searchText?: string,
+      caseSensitive?: boolean,
+      regexp?: boolean,
+    ) => {
       if (entry.isDir) {
         return;
       }
@@ -427,7 +441,15 @@ export default function App() {
         addToast(t('toast.editArchiveDisabled'), 'error');
         return;
       }
-      setViewer({ path: entry.path, name: entry.name, edit, virtual });
+      setViewer({
+        path: entry.path,
+        name: entry.name,
+        edit,
+        virtual,
+        searchText,
+        caseSensitive,
+        regexp,
+      });
     },
     [addToast, t],
   );
@@ -456,19 +478,27 @@ export default function App() {
   );
 
   const refresh = useCallback(
-    (s: Side) => {
+    (s: Side, focusName?: string) => {
       const t = activeTabOf(panels[s]);
       if (t) {
-        void load(s, t.id, t.path, { push: false });
+        return load(s, t.id, t.path, { push: false, focusName });
       }
+      return Promise.resolve();
     },
     [load, panels],
   );
 
-  const refreshBoth = useCallback(() => {
-    refresh('left');
-    refresh('right');
+  const refreshBoth = useCallback(async () => {
+    await refresh('left');
+    await refresh('right');
   }, [refresh]);
+
+  const focusOnName = useCallback(
+    async (name: string) => {
+      await refresh(side, name);
+    },
+    [refresh, side],
+  );
 
   // handleOpFinished reacts to a queued operation reaching a finished state:
   // both panels are resynced (a partial copy/delete still changes listings) and
@@ -1225,8 +1255,8 @@ export default function App() {
 
   // -------------------------------------------------------------- terminal
 
-  // cursorDir is the real directory the terminal should start in: the folder
-  // under the cursor, or the current folder for files and inside archives.
+  // panelDir is the real directory the terminal should start in: the panel's
+  // current folder (network locations and virtual paths fall back accordingly).
   const cursorDir = useCallback(
     (s: Side) => {
       const panel = panels[s];
@@ -1237,15 +1267,6 @@ export default function App() {
       const host = hostDirOf(current.path);
       if (host) {
         return host;
-      }
-      // The embedded shell needs a real local directory; network locations
-      // and their entries fall back to the closest real parent (none yet).
-      if (isRemotePath(current.path)) {
-        return '';
-      }
-      const entry = rowsFor(panel)[current.cursor]?.entry;
-      if (entry?.isDir && !isRemotePath(joinPath(current.path, entry.name))) {
-        return joinPath(current.path, entry.name);
       }
       return isRemotePath(current.path) ? '' : current.path;
     },
@@ -1639,6 +1660,7 @@ export default function App() {
         onClose={() => setDialog(null)}
         onRefresh={() => refresh(side)}
         onRefreshBoth={refreshBoth}
+        onFocusName={focusOnName}
         onOpEnqueued={(opId, after) => {
           if (after) {
             register(opId, after);

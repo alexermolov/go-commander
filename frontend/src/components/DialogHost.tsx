@@ -52,7 +52,8 @@ interface DialogHostProps {
   locations: NetLocation[];
   onClose: () => void;
   onRefresh: () => void;
-  onRefreshBoth: () => void;
+  onRefreshBoth: () => Promise<void>;
+  onFocusName?: (name: string) => Promise<void>;
   /** Registers a queued op id, optionally with a completion callback. */
   onOpEnqueued: (opId: string, after?: (res: OpResult) => void) => void;
   onOpenViewer: (state: ViewerState) => void;
@@ -68,6 +69,7 @@ export default function DialogHost({
   onClose,
   onRefresh,
   onRefreshBoth,
+  onFocusName,
   onOpEnqueued,
   onOpenViewer,
   onToast,
@@ -98,15 +100,17 @@ export default function DialogHost({
         return;
       }
       onClose();
-      onRefreshBoth();
+      await onRefreshBoth();
+      await onFocusName?.(value);
       return;
     }
     const res = await api.mkdir(target);
     if (!res.ok) {
       onToast(res.error ?? t('toast.mkdirFailed'), 'error');
+      return;
     }
     onClose();
-    onRefresh();
+    await onFocusName?.(value);
   };
 
   const onCreateFile = async (value: string) => {
