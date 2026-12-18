@@ -263,6 +263,14 @@ export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+// pathKey normalizes a real path for comparison: unified separators, no
+// trailing separator and case-insensitive, so a panel's directory matches the
+// backend's fsnotify reports regardless of drive-letter casing or trailing
+// slashes.
+export function pathKey(p: string): string {
+  return p.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 export function computeDirDiff(left: Entry[], right: Entry[]): DirDiff {
   const diff: DirDiff = { leftOnly: [], rightOnly: [], leftNewer: [], rightNewer: [], different: [], equal: [] };
   const rightMap = new Map<string, Entry>();

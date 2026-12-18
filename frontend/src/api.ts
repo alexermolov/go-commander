@@ -93,6 +93,9 @@ export const api = {
     bindings().FS.CompareFiles(a, b) as Promise<boolean>,
   resolvePassword: (id: string, password: string) =>
     bindings().FS.ResolvePassword(id, password) as Promise<boolean>,
+  // Watch replaces the set of directories the backend watches for external
+  // changes; changes arrive through onFsChanged.
+  watch: (paths: string[]) => bindings().FS.Watch(paths) as Promise<string>,
 
   run: (req: RunRequest) => bindings().Ops.Run(req) as Promise<OpResult>,
   cancel: (opId: string) => bindings().Ops.Cancel(opId) as Promise<boolean>,
@@ -271,6 +274,18 @@ export function onFileDrop(cb: (x: number, y: number, paths: string[]) => void):
     }
   }, false);
   return () => rt.OnFileDropOff?.();
+}
+
+// onFsChanged subscribes to backend directory-change reports (fs:changed),
+// emitted when a watched directory's contents change on disk.
+export function onFsChanged(cb: (dir: string) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => undefined;
+  }
+  return rt.EventsOn('fs:changed', (...args: unknown[]) => {
+    cb((args[0] as { dir: string }).dir);
+  });
 }
 
 // onPasswordRequest subscribes to archive password prompts (7z/rar): the

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, copyText, isWails, onFileDrop, onPasswordRequest } from './api';
+import { api, copyText, isWails, onPasswordRequest } from './api';
 import { useI18n } from './i18n';
 import { applyTheme, detectTheme, persistTheme } from './theme';
 import type { Theme } from './theme';
@@ -16,7 +16,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { PasswordDialog } from './components/dialogs';
 import OpsQueue from './components/OpsQueue';
 import { useOpQueue } from './hooks/useOpQueue';
-import { COMMANDER_MIME, type Row } from './components/FileTable';
+import type { Row } from './components/FileTable';
 import type {
   AppConfig,
   Bookmark,
@@ -24,21 +24,16 @@ import type {
   FoundEntry,
   NetLocation,
   OpResult,
-  PanelState,
   PasswordPromptEvent,
   QueuedOp,
   Session,
-  SessionTab,
   Side,
-  SortKey,
-  TabState,
   ViewerState,
   DiffState,
 } from './types';
 import {
   archiveFileOf,
   baseName,
-  driveRootOf,
   formatCount,
   formatSize,
   hostDirOf,
@@ -50,62 +45,48 @@ import {
   joinPath,
   parentOf,
   computeDirDiff,
-  sortEntries,
   uid,
 } from './utils';
-import {
-  activeTabOf,
-  buildPanel,
-  buildSession,
-  makePanel,
-  makeTab,
-  rowsFor,
-  updateTabIn,
-} from './lib/panelState';
+import { activeTabOf, buildPanel, rowsFor } from './lib/panelState';
 import { cursorRowClientPoint, focusPanelBody } from './lib/dom';
 import { buildCommands } from './lib/commands';
 import type { CommandActions } from './lib/commands';
 import { useGlobalKeys } from './hooks/useGlobalKeys';
-
-// pickDefaultDrive chooses a sensible fallback location when a saved path can
-// no longer be reached: a fixed drive first, then any listed drive.
-function pickDefaultDrive(drives: Drive[]): string | null {
-  const fixed = drives.find((d) => d.kind === 'fixed');
-  if (fixed) {
-    return fixed.path;
-  }
-  return drives.length > 0 ? drives[0].path : null;
-}
-
-// resolveStartPath returns a usable start directory for a saved session path:
-// the path itself while it still exists, otherwise the root of its drive when
-// that drive is available, otherwise the default drive.
-async function resolveStartPath(path: string, drives: Drive[], fallback: string): Promise<string> {
-  if (!isWails() || !path) {
-    return path || fallback;
-  }
-  try {
-    if (await api.exists(path)) {
-      return path;
-    }
-  } catch {
-    // ignore and fall back to drive resolution
-  }
-  const root = driveRootOf(path);
-  if (root && drives.some((d) => d.path.toLowerCase() === root.toLowerCase())) {
-    return root;
-  }
-  return fallback;
-}
+import { usePanelNavigation } from './hooks/usePanelNavigation';
+import { useSessionPersistence } from './hooks/useSessionPersistence';
+import { useFsWatch } from './hooks/useFsWatch';
+import { useDragAndDrop } from './hooks/useDragAndDrop';
+import { pickDefaultDrive, sanitizeSessionTabs } from './lib/startup';
 
 // --------------------------------------------------------------------- app
 
 export default function App() {
-  const [panels, setPanels] = useState<Record<Side, PanelState>>({
-    left: makePanel('C:\\'),
-    right: makePanel('C:\\'),
-  });
-  const [side, setSide] = useState<Side>('left');
+  const {
+    panels,
+    setPanels,
+    side,
+    setSide,
+    tab,
+    otherSide,
+    otherTab,
+    mutate,
+    setCursor,
+    moveCursor,
+    load,
+    goTo,
+    goUp,
+    refresh,
+    refreshBoth,
+    historyGo,
+    revealFile,
+    toggleHidden,
+    newTab,
+    closeTab,
+    selectTab,
+    cycleTab,
+    sortBy,
+    setFilter,
+  } = usePanelNavigation();
   const [drives, setDrives] = useState<Drive[]>([]);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [diff, setDiff] = useState<DiffState | null>(null);
@@ -150,11 +131,6 @@ export default function App() {
 
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
-  const saveTimer = useRef<number | undefined>(undefined);
-  const panelsRef = useRef(panels);
-  const sideRef = useRef<Side>(side);
-  panelsRef.current = panels;
-  sideRef.current = side;
 
   // Apply the theme to <html> and persist it whenever it changes.
   useEffect(() => {
@@ -171,86 +147,6 @@ export default function App() {
     }
     return onPasswordRequest((e) => setPasswordPrompt(e));
   }, []);
-
-  // ------------------------------------------------------------ loading
-
-  const load = useCallback(
-    async (
-      s: Side,
-      tabId: string,
-      path: string,
-      opts: { push?: boolean; histIndex?: number; showHidden?: boolean; focusName?: string } = {},
-    ) => {
-      const pushing = opts.push !== false;
-      const sh =
-        opts.showHidden ??
-        panelsRef.current[s].tabs.find((t) => t.id === tabId)?.showHidden ??
-        false;
-      setPanels((prev) => ({
-        ...prev,
-        [s]: updateTabIn(prev[s], tabId, (t) => ({
-          ...t,
-          path,
-          loading: true,
-          error: '',
-          filter: '',
-          selected: [],
-          computing: false,
-          sizeInfo: null,
-          cursorMem: { ...t.cursorMem, [t.path]: t.cursor },
-          history: pushing ? [...t.history.slice(0, t.histIndex + 1), path] : t.history,
-          histIndex: pushing
-            ? t.history.slice(0, t.histIndex + 1).length
-            : opts.histIndex ?? t.histIndex,
-        })),
-      }));
-      try {
-        const res = await api.list(path, sh);
-        setPanels((prev) => ({
-          ...prev,
-          [s]: updateTabIn(prev[s], tabId, (t) => {
-            if (t.path !== path) {
-              return t;
-            }
-            const entries = res.entries ?? [];
-            const parentRow = parentOf(path) ? 1 : 0;
-            const count = parentRow + entries.length;
-            const remembered = t.cursorMem[path];
-            const maxIndex = Math.max(0, count - 1);
-            let nextCursor =
-              remembered !== undefined
-                ? Math.max(0, Math.min(remembered, maxIndex))
-                : Math.min(parentRow, maxIndex);
-            if (opts.focusName) {
-              const sorted = sortEntries(entries, t.sort.key, t.sort.dir);
-              const idx = sorted.findIndex((e) => e.name === opts.focusName);
-              if (idx >= 0) {
-                nextCursor = idx + parentRow;
-              }
-            }
-            return {
-              ...t,
-              entries,
-              error: res.error ?? '',
-              loading: false,
-              cursor: nextCursor,
-            };
-          }),
-        }));
-      } catch (err) {
-        setPanels((prev) => ({
-          ...prev,
-          [s]: updateTabIn(prev[s], tabId, (t) => ({
-            ...t,
-            loading: false,
-            computing: false,
-            error: String(err),
-          })),
-        }));
-      }
-    },
-    [],
-  );
 
   // Bootstrap: config, drives, initial directories.
   useEffect(() => {
@@ -279,21 +175,12 @@ export default function App() {
       const leftSess = sess?.left ?? [];
       const rightSess = sess?.right ?? [];
       const defaultDrive = pickDefaultDrive(drives) ?? home;
-      // A remembered directory may have been deleted or live on a drive that
-      // is no longer present; resolve each saved tab so startup never lands
-      // on a missing path.
-      const sanitizeTabs = async (tabs: SessionTab[]): Promise<SessionTab[]> =>
-        Promise.all(
-          tabs.map(async (t) => {
-            if (!t.path) {
-              return t;
-            }
-            const resolved = await resolveStartPath(t.path, drives, defaultDrive);
-            return resolved === t.path ? t : { ...t, path: resolved };
-          }),
-        );
-      const leftTabs = isWails() ? await sanitizeTabs(leftSess) : leftSess;
-      const rightTabs = isWails() ? await sanitizeTabs(rightSess) : rightSess;
+      const leftTabs = isWails()
+        ? await sanitizeSessionTabs(leftSess, drives, defaultDrive)
+        : leftSess;
+      const rightTabs = isWails()
+        ? await sanitizeSessionTabs(rightSess, drives, defaultDrive)
+        : rightSess;
 
       const leftPath = leftTabs.find((t) => t.path)?.path ?? home;
       const rightPath = rightTabs.find((t) => t.path)?.path ?? leftPath;
@@ -314,113 +201,21 @@ export default function App() {
     })();
   }, [load]);
 
-  // Persist config (bookmarks, network locations and session state), debounced.
-  useEffect(() => {
-    if (!booted || !isWails()) {
-      return;
-    }
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void api
-        .saveConfig({ bookmarks, locations, session: buildSession(panels) })
-        .catch(() => undefined);
-    }, 700);
-  }, [bookmarks, locations, panels, booted]);
+  // Persist bookmarks, network locations and the session; debounced, with a
+  // best-effort flush when the window closes.
+  useSessionPersistence({ bookmarks, locations, panels, booted });
 
-  // Keep the latest state reachable for a best-effort flush when the window
-  // closes, so anything within the debounce window is not lost.
-  const sessionRef = useRef({ bookmarks, locations, panels, booted });
-  sessionRef.current = { bookmarks, locations, panels, booted };
+  // Keep the backend directory watcher pointed at the two panels' current
+  // directories so any change on disk refreshes the affected panel.
+  const leftDir = activeTabOf(panels.left)?.path ?? '';
+  const rightDir = activeTabOf(panels.right)?.path ?? '';
+  useFsWatch({ left: leftDir, right: rightDir }, refresh);
 
-  useEffect(() => {
-    if (!isWails()) {
-      return;
-    }
-    const flush = () => {
-      const latest = sessionRef.current;
-      if (!latest.booted) {
-        return;
-      }
-      window.clearTimeout(saveTimer.current);
-      void api
-        .saveConfig({ bookmarks: latest.bookmarks, locations: latest.locations, session: buildSession(latest.panels) })
-        .catch(() => undefined);
-    };
-    window.addEventListener('beforeunload', flush);
-    return () => window.removeEventListener('beforeunload', flush);
-  }, []);
-
-  // --------------------------------------------------------- panel helpers
-
-  const tab = activeTabOf(panels[side])!;
-  const otherSide: Side = side === 'left' ? 'right' : 'left';
-  const otherTab = activeTabOf(panels[otherSide]);
-
-  const mutate = useCallback((s: Side, fn: (t: TabState) => TabState) => {
-    setPanels((prev) => ({
-      ...prev,
-      [s]: updateTabIn(prev[s], prev[s].tabs[prev[s].active].id, fn),
-    }));
-  }, []);
-
-  const setCursor = useCallback(
-    (s: Side, index: number) => mutate(s, (t) => ({ ...t, cursor: index })),
-    [mutate],
-  );
-
-  const moveCursor = useCallback(
-    (s: Side, delta: number) => {
-      const rows = rowsFor(panels[s]);
-      if (rows.length === 0) {
-        return;
-      }
-      const current = activeTabOf(panels[s])!.cursor;
-      const next = Math.max(0, Math.min(rows.length - 1, current + delta));
-      mutate(s, (t) => ({ ...t, cursor: next }));
+  const focusOnName = useCallback(
+    async (name: string) => {
+      await refresh(side, name);
     },
-    [mutate, panels],
-  );
-
-  const goTo = useCallback(
-    (s: Side, path: string) => {
-      const t = activeTabOf(panels[s]);
-      if (t) {
-        void load(s, t.id, path);
-      }
-    },
-    [load, panels],
-  );
-
-  // revealFile navigates the active panel to the file's folder and puts the
-  // cursor on the file (used by the finder).
-  const revealFile = useCallback(
-    async (filePath: string) => {
-      const dir = parentOf(filePath) ?? filePath;
-      const t = activeTabOf(panels[side]);
-      if (!t) {
-        return;
-      }
-      const tabId = t.id;
-      await load(side, tabId, dir);
-      setPanels((prev) => ({
-        ...prev,
-        [side]: updateTabIn(prev[side], tabId, (tab) => {
-          if (tab.path !== dir) {
-            return tab;
-          }
-          const parentRow = parentOf(dir) ? 1 : 0;
-          const sorted = sortEntries(tab.entries, tab.sort.key, tab.sort.dir);
-          const name = baseName(filePath);
-          const idx = sorted.findIndex((e) => e.name === name);
-          return {
-            ...tab,
-            cursor: idx >= 0 ? idx + parentRow : tab.cursor,
-            selected: idx >= 0 ? [name] : tab.selected,
-          };
-        }),
-      }));
-    },
-    [load, panels, side],
+    [refresh, side],
   );
 
   // openFoundFile shows a search hit in the viewer without closing the finder
@@ -464,40 +259,6 @@ export default function App() {
       void revealFile(entry.path);
     },
     [goTo, revealFile, side],
-  );
-
-  const goUp = useCallback(
-    (s: Side) => {
-      const t = activeTabOf(panels[s]);
-      const p = t ? parentOf(t.path) : null;
-      if (t && p) {
-        void load(s, t.id, p);
-      }
-    },
-    [load, panels],
-  );
-
-  const refresh = useCallback(
-    (s: Side, focusName?: string) => {
-      const t = activeTabOf(panels[s]);
-      if (t) {
-        return load(s, t.id, t.path, { push: false, focusName });
-      }
-      return Promise.resolve();
-    },
-    [load, panels],
-  );
-
-  const refreshBoth = useCallback(async () => {
-    await refresh('left');
-    await refresh('right');
-  }, [refresh]);
-
-  const focusOnName = useCallback(
-    async (name: string) => {
-      await refresh(side, name);
-    },
-    [refresh, side],
   );
 
   // handleOpFinished reacts to a queued operation reaching a finished state:
@@ -554,21 +315,6 @@ export default function App() {
   // file panels.
   const opQueue = useOpQueue({ onFinished: handleOpFinished });
   const { ops, progressOf, prompt, setPrompt, register, whenDone } = opQueue;
-
-  const historyGo = useCallback(
-    (s: Side, delta: number) => {
-      const t = activeTabOf(panels[s]);
-      if (!t) {
-        return;
-      }
-      const ni = t.histIndex + delta;
-      if (ni < 0 || ni >= t.history.length) {
-        return;
-      }
-      void load(s, t.id, t.history[ni], { push: false, histIndex: ni });
-    },
-    [load, panels],
-  );
 
   // -------------------------------------------------------------- actions
 
@@ -1105,38 +851,6 @@ export default function App() {
     [mutate],
   );
 
-  const sortBy = useCallback(
-    (s: Side, key: SortKey) =>
-      mutate(s, (t) => ({
-        ...t,
-        sort: t.sort.key === key ? { key, dir: t.sort.dir === 1 ? -1 : 1 } : { key, dir: 1 },
-        cursor: 0,
-      })),
-    [mutate],
-  );
-
-  const setFilter = useCallback(
-    (s: Side, value: string) =>
-      mutate(s, (t) => ({ ...t, filter: value, cursor: parentOf(t.path) ? 1 : 0 })),
-    [mutate],
-  );
-
-  const toggleHidden = useCallback(
-    (s: Side) => {
-      const t = activeTabOf(panels[s]);
-      if (!t) {
-        return;
-      }
-      const next = !t.showHidden;
-      setPanels((prev) => ({
-        ...prev,
-        [s]: updateTabIn(prev[s], t.id, (tab) => ({ ...tab, showHidden: next })),
-      }));
-      void load(s, t.id, t.path, { push: false, showHidden: next });
-    },
-    [load, panels],
-  );
-
   const computeSize = useCallback(
     (s: Side, allSelected: boolean) => {
       const t = activeTabOf(panels[s]);
@@ -1173,52 +887,6 @@ export default function App() {
     },
     [mutate, panels, addToast],
   );
-
-  const newTab = useCallback(
-    (s: Side) => {
-      const t = activeTabOf(panels[s]);
-      if (!t) {
-        return;
-      }
-      const nt = makeTab(t.path);
-      setPanels((prev) => ({
-        ...prev,
-        [s]: { tabs: [...prev[s].tabs, nt], active: prev[s].tabs.length },
-      }));
-      void load(s, nt.id, nt.path, { push: false });
-    },
-    [load, panels],
-  );
-
-  const closeTab = useCallback(
-    (s: Side) => {
-      setPanels((prev) => {
-        const panel = prev[s];
-        if (panel.tabs.length <= 1) {
-          return prev;
-        }
-        const idx = panel.active;
-        const remaining = panel.tabs.filter((_, i) => i !== idx);
-        return {
-          ...prev,
-          [s]: { tabs: remaining, active: Math.min(idx, remaining.length - 1) },
-        };
-      });
-    },
-    [],
-  );
-
-  const selectTab = useCallback((s: Side, index: number) => {
-    setPanels((prev) => ({ ...prev, [s]: { ...prev[s], active: index } }));
-  }, []);
-
-  const cycleTab = useCallback((s: Side, delta: number) => {
-    setPanels((prev) => {
-      const p = prev[s];
-      const next = (p.active + delta + p.tabs.length) % p.tabs.length;
-      return { ...prev, [s]: { ...p, active: next } };
-    });
-  }, []);
 
   const addBookmark = useCallback(
     (b: Bookmark) => {
@@ -1370,117 +1038,13 @@ export default function App() {
     },
   });
 
-  // ---------------------------------------------------- drag and drop
-
-  const handleRowDragStart = useCallback(
-    (s: Side, row: Row, e: React.DragEvent) => {
-      const t = activeTabOf(panels[s]);
-      if (!t || !row.entry) {
-        return;
-      }
-      const names = t.selected.includes(row.entry.name) ? t.selected : [row.entry.name];
-      if (names.length === 0) {
-        return;
-      }
-      const paths = names.map((n) => joinPath(t.path, n));
-      const payload = JSON.stringify({ side: s, paths });
-      e.dataTransfer.setData(COMMANDER_MIME, payload);
-      e.dataTransfer.setData('text/plain', paths.join('\n'));
-      e.dataTransfer.effectAllowed = 'copyMove';
-    },
-    [panels],
-  );
-
-  const handleDropRow = useCallback(
-    (targetSide: Side, row: Row | null, e: React.DragEvent) => {
-      const targetTab = activeTabOf(panels[targetSide]);
-      if (!targetTab) {
-        return;
-      }
-      const data = e.dataTransfer.getData(COMMANDER_MIME);
-      if (!data) {
-        return;
-      }
-      let payload: { side?: Side; paths?: string[] } = {};
-      try {
-        payload = JSON.parse(data) as typeof payload;
-      } catch {
-        return;
-      }
-      const sourcePaths = payload.paths ?? [];
-      if (sourcePaths.length === 0) {
-        return;
-      }
-      const sourceSide = payload.side ?? 'left';
-
-      let destDir: string;
-      if (row?.entry?.isDir) {
-        destDir = joinPath(targetTab.path, row.entry.name);
-      } else {
-        destDir = targetTab.path;
-      }
-
-      const mergingIntoSelf =
-        sourceSide === targetSide && sourcePaths.length === 1 && sourcePaths[0] === destDir;
-      if (mergingIntoSelf) {
-        return;
-      }
-
-      let op: 'copy' | 'move' = e.ctrlKey ? 'copy' : 'move';
-      if (isVirtualPath(destDir) && isEditableArchiveDir(destDir)) {
-        // Dropping into an editable archive adds the sources with an archive
-        // edit (moves remove the originals afterwards).
-        startArchiveAdd(op, sourcePaths, destDir);
-        return;
-      }
-      if (op === 'move' && sourcePaths.some((p) => isVirtualPath(p))) {
-        op = 'copy';
-      }
-      if (isVirtualPath(destDir)) {
-        const host = hostDirOf(destDir);
-        if (host) {
-          destDir = host;
-        }
-      }
-
-      setDialog({ kind: 'copymove', op, sources: sourcePaths, dest: destDir });
-    },
-    [panels, startArchiveAdd],
-  );
-
-  // External OS file drop (e.g. from Explorer).
-  useEffect(() => {
-    if (!isWails()) {
-      return;
-    }
-    const cancel = onFileDrop((x, y, paths) => {
-      const el = document.elementFromPoint(x, y) as HTMLElement | null;
-      const panelEl = el?.closest<HTMLElement>('[data-side]');
-      const targetSide = (panelEl?.dataset.side as Side) ?? sideRef.current;
-      const rowEl = el?.closest<HTMLElement>('[data-entry-path]');
-      const rowPath = rowEl?.dataset.entryPath;
-      const rowIsDir = rowEl?.dataset.entryDir === '1';
-      const t = activeTabOf(panelsRef.current[targetSide]);
-      if (!t) {
-        return;
-      }
-      let destDir = rowPath && rowIsDir ? rowPath : t.path;
-      if (isVirtualPath(destDir) && isEditableArchiveDir(destDir)) {
-        // Files dropped from the OS into an editable archive are added with
-        // an archive edit.
-        startArchiveAdd('copy', paths, destDir);
-        return;
-      }
-      if (isVirtualPath(destDir)) {
-        const host = hostDirOf(destDir);
-        if (host) {
-          destDir = host;
-        }
-      }
-      setDialog({ kind: 'copymove', op: 'copy', sources: paths, dest: destDir });
-    });
-    return cancel;
-  }, [startArchiveAdd]);
+  // Drag rows between panels and accept files dropped from the OS.
+  const { handleRowDragStart, handleDropRow } = useDragAndDrop({
+    panels,
+    side,
+    startArchiveAdd,
+    setDialog,
+  });
 
   // ------------------------------------------------------------- rendering
 
