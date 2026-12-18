@@ -43,5 +43,5 @@ export function persistTheme(theme: Theme): void {
 }
 
 // Apply the saved theme as early as possible so the first paint already uses
-// the right palette (the effect in App keeps it in sync afterwards).
+// the right palette (settingsStore keeps it in sync afterwards).
 applyTheme(detectTheme());

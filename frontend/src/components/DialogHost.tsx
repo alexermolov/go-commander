@@ -20,8 +20,11 @@ import { useI18n } from '../i18n';
 import { useDialogsStore } from '../store/dialogsStore';
 import { useOpsStore } from '../store/opsStore';
 import { useSessionStore } from '../store/sessionStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { useUiStore } from '../store/uiStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 import { activeTabOf } from '../lib/panelState';
-import type { NetLocation, OpResult, ViewerState } from '../types';
+import type { OpResult } from '../types';
 import {
   archiveFileOf,
   baseName,
@@ -50,20 +53,10 @@ export type Dialog =
   | { kind: 'newitemhours'; defaultValue: string };
 
 interface DialogHostProps {
-  locations: NetLocation[];
-  onOpenViewer: (state: ViewerState) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
-  onSetNewItemHours: (hours: number) => void;
-  onSaveLocations: (locations: NetLocation[]) => void;
 }
 
-export default function DialogHost({
-  locations,
-  onOpenViewer,
-  onToast,
-  onSetNewItemHours,
-  onSaveLocations,
-}: DialogHostProps) {
+export default function DialogHost({ onToast }: DialogHostProps) {
   const { t } = useI18n();
   // The directory new entries are created in, and the refresh/focus callbacks,
   // come from the session store, so App no longer threads them in.
@@ -81,6 +74,10 @@ export default function DialogHost({
   // open a dialog (setDialog) without passing a close handler down here.
   const dialog = useDialogsStore((s) => s.dialog);
   const onClose = useDialogsStore((s) => s.closeDialog);
+  // Network locations and their saver live in the workspace store, so the
+  // network dialog reads and writes them without props from App.
+  const locations = useWorkspaceStore((s) => s.locations);
+  const onSaveLocations = useWorkspaceStore((s) => s.applyLocations);
   // Registers a queued op id, optionally with a completion callback.
   const onOpEnqueued = (opId: string, after?: (res: OpResult) => void) => {
     if (after) {
@@ -142,7 +139,7 @@ export default function DialogHost({
       }
       onClose();
       onRefreshBoth();
-      onOpenViewer({ path: target, name: baseName(target), edit: true, virtual: true });
+      useUiStore.getState().openViewer({ path: target, name: baseName(target), edit: true, virtual: true });
       return;
     }
     if (await api.exists(target)) {
@@ -156,7 +153,7 @@ export default function DialogHost({
     }
     onClose();
     onRefresh();
-    onOpenViewer({ path: target, name: baseName(target), edit: true, virtual: false });
+    useUiStore.getState().openViewer({ path: target, name: baseName(target), edit: true, virtual: false });
   };
 
   const onRename = async (value: string) => {
@@ -335,7 +332,7 @@ export default function DialogHost({
           onSubmit={(v) => {
             const h = parseInt(v, 10);
             if (!Number.isNaN(h) && h > 0) {
-              onSetNewItemHours(h);
+              useSettingsStore.getState().setNewItemHours(h);
             }
             onClose();
           }}

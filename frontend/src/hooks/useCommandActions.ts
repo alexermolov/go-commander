@@ -4,24 +4,18 @@
 // Keeping this here leaves App with plain handler wiring instead of a large
 // object literal.
 
-import type { Dispatch, SetStateAction } from 'react';
 import type { CommandActions } from '../lib/commands';
 import { useDialogsStore } from '../store/dialogsStore';
 import { useSessionStore } from '../store/sessionStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { useUiStore } from '../store/uiStore';
 import type { Side } from '../types';
 
 export interface CommandActionsOptions {
   selectAll: (s: Side) => void;
   clearSelection: (s: Side) => void;
   computeSize: (s: Side, allSelected: boolean) => void;
-  setPathEditTick: Dispatch<SetStateAction<number>>;
-  setFinderOpen: Dispatch<SetStateAction<boolean>>;
-  setDrivesMenu: Dispatch<SetStateAction<Side | null>>;
-  setBookmarksOpen: Dispatch<SetStateAction<boolean>>;
-  setDirCompare: Dispatch<SetStateAction<boolean>>;
-  setHighlightNew: Dispatch<SetStateAction<boolean>>;
   setLang: CommandActions['setLang'];
-  setTheme: CommandActions['setTheme'];
   openViewer: (edit: boolean) => void;
   startCopyMove: (op: 'copy' | 'move', cursorOnly: boolean) => void;
   startArchive: () => void;
@@ -48,14 +42,7 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
     selectAll,
     clearSelection,
     computeSize,
-    setPathEditTick,
-    setFinderOpen,
-    setDrivesMenu,
-    setBookmarksOpen,
-    setDirCompare,
-    setHighlightNew,
     setLang,
-    setTheme,
     openViewer,
     startCopyMove,
     startArchive,
@@ -78,6 +65,17 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
   } = opts;
 
   const setDialog = useDialogsStore((s) => s.setDialog);
+  // Overlay actions live in the ui store; they are stable, so reading them once
+  // per render avoids subscribing to the whole store.
+  const {
+    bumpPathEdit,
+    openFinder,
+    openDrivesMenu,
+    openBookmarks,
+    toggleDirCompare,
+  } = useUiStore.getState();
+  // Theme and the new-item highlight live in the settings store.
+  const { setTheme, toggleHighlightNew } = useSettingsStore.getState();
   // Session state and its navigation actions come straight from the store, so
   // the palette follows the active side without App threading them in.
   const side = useSessionStore((s) => s.side);
@@ -94,15 +92,15 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
 
   return {
     goUp: () => goUp(side),
-    editPath: () => setPathEditTick((x) => x + 1),
+    editPath: bumpPathEdit,
     switchPanel: () => setSide(otherSide),
     focusLeft: () => setSide('left'),
     focusRight: () => setSide('right'),
     refresh: () => refresh(side),
     refreshBoth,
-    find: () => setFinderOpen(true),
-    drivesLeft: () => setDrivesMenu('left'),
-    drivesRight: () => setDrivesMenu('right'),
+    find: openFinder,
+    drivesLeft: () => openDrivesMenu('left'),
+    drivesRight: () => openDrivesMenu('right'),
     newTab: () => newTab(side),
     closeTab: () => closeTab(side),
     nextTab: () => cycleTab(side, 1),
@@ -128,7 +126,7 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
     selectAll: () => selectAll(side),
     clearSelection: () => clearSelection(side),
     sort: (key) => sortBy(side, key),
-    showBookmarks: () => setBookmarksOpen(true),
+    showBookmarks: openBookmarks,
     addBookmark: addCurrent,
     showNetwork: () => setDialog({ kind: 'network' }),
     setLang,
@@ -138,8 +136,8 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
     selectForCompare: startSelectForCompare,
     compareForSelected: startCompareForSelected,
     syncDirs: startSync,
-    toggleDirCompare: () => setDirCompare((v) => !v),
-    toggleHighlightNew: () => setHighlightNew((v) => !v),
+    toggleDirCompare,
+    toggleHighlightNew,
     setNewItemHours: startSetNewItemHours,
   };
 }

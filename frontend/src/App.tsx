@@ -3,12 +3,9 @@ import React, {
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { api, isWails } from "./api";
 import { useI18n } from "./i18n";
-import { applyTheme, detectTheme, persistTheme } from "./theme";
-import type { Theme } from "./theme";
 import PanelColumn from "./components/PanelColumn";
 import Viewer from "./components/Viewer";
 import DiffViewer from "./components/DiffViewer";
@@ -26,18 +23,18 @@ import { PasswordDialog } from "./components/dialogs";
 import OpsQueue from "./components/OpsQueue";
 import { useDialogsStore } from "./store/dialogsStore";
 import { onOpFinished } from "./store/opsStore";
+import { useOverlayOpen, useUiStore } from "./store/uiStore";
+import { useWorkspaceStore } from "./store/workspaceStore";
+import { useSettingsStore } from "./store/settingsStore";
 import type { Row } from "./components/FileTable";
 import type {
   AppConfig,
   Drive,
   FoundEntry,
-  NetLocation,
   OpResult,
   QueuedOp,
   Session,
   Side,
-  ViewerState,
-  DiffState,
 } from "./types";
 import {
   baseName,
@@ -74,42 +71,44 @@ export default function App() {
   const { setPanels, mutate, moveCursor, load, goTo, refreshBoth, revealFile } =
     useSessionStore.getState();
   const tab = activeTabOf(panels[side])!;
-  const [drives, setDrives] = useState<Drive[]>([]);
-  const [viewer, setViewer] = useState<ViewerState | null>(null);
-  const [diff, setDiff] = useState<DiffState | null>(null);
-  const [compareFile, setCompareFile] = useState<{
-    path: string;
-    name: string;
-  } | null>(null);
-  const [dirCompare, setDirCompare] = useState(false);
-  const [highlightNew, setHighlightNew] = useState(
-    () => localStorage.getItem("gc.highlightNew") !== "false",
-  );
-  const [newItemHours, setNewItemHours] = useState(() => {
-    const v = localStorage.getItem("gc.newItemHours");
-    return v ? parseInt(v, 10) : 24;
-  });
+  const drives = useWorkspaceStore((s) => s.drives);
+  // Overlays, menus and the path-edit signal live in the ui store; App only
+  // reads them for rendering and uses the store's open/close actions.
+  const {
+    viewer,
+    diff,
+    dirCompare,
+    commandOpen,
+    finderOpen,
+    finderFocus,
+    drivesMenu,
+    pathEditTick,
+    openCommands,
+    openFinder,
+    openDrivesMenu,
+    closeViewer,
+    closeDiff,
+    closeCommands,
+    closeFinder,
+    closeDrivesMenu,
+    bumpFinderFocus,
+  } = useUiStore();
+  // User preferences (theme, new-item highlight) live in the settings store.
+  const highlightNew = useSettingsStore((s) => s.highlightNew);
+  const newItemHours = useSettingsStore((s) => s.newItemHours);
   const setDialog = useDialogsStore((s) => s.setDialog);
-  const dialog = useDialogsStore((s) => s.dialog);
   const passwordPrompt = useDialogsStore((s) => s.passwordPrompt);
   const submitPassword = useDialogsStore((s) => s.submitPassword);
   const cancelPassword = useDialogsStore((s) => s.cancelPassword);
-  const [locations, setLocations] = useState<NetLocation[]>([]);
-  const [drivesMenu, setDrivesMenu] = useState<Side | null>(null);
-  const [commandOpen, setCommandOpen] = useState(false);
-  const [finderOpen, setFinderOpen] = useState(false);
-  const [finderFocus, setFinderFocus] = useState(0);
-  const [booted, setBooted] = useState(false);
-  const [pathEditTick, setPathEditTick] = useState(0);
   const [toasts, addToast] = useToastState();
   const { t, lang, setLang } = useI18n();
-  const [theme, setTheme] = useState<Theme>(() => detectTheme());
+  const theme = useSettingsStore((s) => s.theme);
 
   const {
     bookmarks,
-    setBookmarks,
     bookmarksOpen,
-    setBookmarksOpen,
+    openBookmarks,
+    closeBookmarks,
     addBookmark,
     removeBookmark,
     addCurrent,
@@ -126,22 +125,8 @@ export default function App() {
 
   const { computeSize } = useComputeSize({ addToast });
 
-  useEffect(() => {
-    localStorage.setItem("gc.highlightNew", String(highlightNew));
-  }, [highlightNew]);
-
-  useEffect(() => {
-    localStorage.setItem("gc.newItemHours", String(newItemHours));
-  }, [newItemHours]);
-
   const leftFilterRef = useRef<HTMLInputElement>(null);
   const rightFilterRef = useRef<HTMLInputElement>(null);
-
-  // Apply the theme to <html> and persist it whenever it changes.
-  useEffect(() => {
-    applyTheme(theme);
-    persistTheme(theme);
-  }, [theme]);
 
   // Bootstrap: config, drives, initial directories.
   useEffect(() => {
@@ -157,14 +142,14 @@ export default function App() {
           // Drives() lists the saved locations as pseudo-drives.
           const locs = cfg.locations ?? [];
           await api.netSetLocations(locs);
-          setLocations(locs);
+          useWorkspaceStore.getState().setLocations(locs);
           drives = await api.drives();
-          setDrives(drives);
+          useWorkspaceStore.getState().setDrives(drives);
         }
       } catch {
         // standalone browser mode: keep defaults
       }
-      setBookmarks(cfg.bookmarks ?? []);
+      useWorkspaceStore.getState().setBookmarks(cfg.bookmarks ?? []);
 
       const sess: Session | undefined = cfg.session;
       const leftSess = sess?.left ?? [];
@@ -186,7 +171,7 @@ export default function App() {
       right.active = Math.min(sess?.activeRight ?? 0, right.tabs.length - 1);
 
       setPanels({ left, right });
-      setBooted(true);
+      useWorkspaceStore.getState().setBooted();
       for (const t of left.tabs) {
         void load("left", t.id, t.path, { push: false });
       }
@@ -198,7 +183,7 @@ export default function App() {
 
   // Persist bookmarks, network locations and the session; debounced, with a
   // best-effort flush when the window closes.
-  useSessionPersistence({ bookmarks, locations, booted });
+  useSessionPersistence();
 
   // Keep the backend directory watcher pointed at the two panels' current
   // directories so any change on disk refreshes the affected panel.
@@ -222,7 +207,7 @@ export default function App() {
         addToast(t("toast.editArchiveDisabled"), "error");
         return;
       }
-      setViewer({
+      useUiStore.getState().openViewer({
         path: entry.path,
         name: entry.name,
         edit,
@@ -237,7 +222,7 @@ export default function App() {
 
   const openFound = useCallback(
     (entry: FoundEntry) => {
-      setFinderOpen(false);
+      closeFinder();
       if (entry.isDir) {
         goTo(side, entry.path);
         return;
@@ -389,7 +374,7 @@ export default function App() {
         addToast(t("toast.editArchiveDisabled"), "error");
         return;
       }
-      setViewer({ path: cur.path, name: baseName(cur.path), edit, virtual });
+      useUiStore.getState().openViewer({ path: cur.path, name: baseName(cur.path), edit, virtual });
     },
     [addToast, cursorEntry, t],
   );
@@ -400,11 +385,12 @@ export default function App() {
       addToast(t("toast.thisIsFolder"), "error");
       return;
     }
-    setCompareFile({ path: cur.path, name: cur.name });
+    useUiStore.getState().setCompareFile({ path: cur.path, name: cur.name });
     addToast(`${t("toast.selectedForCompare")}: ${cur.name}`, "info");
   }, [addToast, cursorEntry, t]);
 
   const startCompareForSelected = useCallback(() => {
+    const { compareFile, openDiff } = useUiStore.getState();
     if (!compareFile) {
       addToast(t("toast.noCompareFile"), "error");
       return;
@@ -418,11 +404,11 @@ export default function App() {
       addToast(t("toast.sameFile"), "error");
       return;
     }
-    setDiff({
+    openDiff({
       left: compareFile,
       right: { path: cur.path, name: cur.name },
     });
-  }, [addToast, compareFile, cursorEntry, t]);
+  }, [addToast, cursorEntry, t]);
 
   const startSetNewItemHours = useCallback(() => {
     setDialog({ kind: "newitemhours", defaultValue: String(newItemHours) });
@@ -512,66 +498,29 @@ export default function App() {
     [mutate],
   );
 
-  // saveLocations applies a new set of network locations: the backend drops
-  // connections of removed or changed entries, and the drives list refreshes
-  // so the pseudo-drives follow. Persistence happens via the config effect.
-  const saveLocations = useCallback((locs: NetLocation[]) => {
-    setLocations(locs);
-    if (isWails()) {
-      void api
-        .netSetLocations(locs)
-        .then(() => api.drives())
-        .then((d) => setDrives(d))
-        .catch(() => undefined);
-    }
-  }, []);
-
   // -------------------------------------------------------- keyboard core
-
-  const openCommands = useCallback(() => setCommandOpen(true), []);
-
-  // refreshDrives reloads the drive list (local disks, saved network
-  // locations and attached MTP devices) so newly plugged-in phones appear
-  // without restarting the app.
-  const refreshDrives = useCallback(() => {
-    if (!isWails()) {
-      return;
-    }
-    void api
-      .drives()
-      .then((d) => setDrives(d))
-      .catch(() => {});
-  }, []);
 
   // Refresh disks and phones every time the drive menu opens, so devices
   // plugged in or removed after launch show up in the list.
   useEffect(() => {
     if (drivesMenu) {
-      refreshDrives();
+      useWorkspaceStore.getState().refreshDrives();
     }
-  }, [drivesMenu, refreshDrives]);
+  }, [drivesMenu]);
 
+  const overlayOpen = useOverlayOpen();
   useGlobalKeys({
-    overlayOpen: Boolean(
-      viewer ||
-      diff ||
-      dialog ||
-      passwordPrompt ||
-      bookmarksOpen ||
-      drivesMenu ||
-      commandOpen ||
-      finderOpen,
-    ),
+    overlayOpen,
     terminalOpen: terminalOpen.left || terminalOpen.right,
     leftFilterRef,
     rightFilterRef,
     actions: {
       toggleTerminal,
       openCommands,
-      editPath: () => setPathEditTick((x) => x + 1),
-      openBookmarks: () => setBookmarksOpen(true),
-      openDrivesMenu: setDrivesMenu,
-      openFinder: () => setFinderOpen(true),
+      editPath: () => useUiStore.getState().bumpPathEdit(),
+      openBookmarks,
+      openDrivesMenu,
+      openFinder,
       addBookmarkCurrent: addCurrent,
       clearSelection,
       selectAll,
@@ -645,14 +594,7 @@ export default function App() {
     selectAll,
     clearSelection,
     computeSize,
-    setPathEditTick,
-    setFinderOpen,
-    setDrivesMenu,
-    setBookmarksOpen,
-    setDirCompare,
-    setHighlightNew,
     setLang,
-    setTheme,
     openViewer,
     startCopyMove,
     startArchive,
@@ -716,24 +658,20 @@ export default function App() {
         <Viewer
           state={viewer}
           onClose={() => {
-            setViewer(null);
+            closeViewer();
             refreshBoth();
             if (finderOpen) {
-              setFinderFocus((n) => n + 1);
+              bumpFinderFocus();
             }
           }}
           onToast={addToast}
         />
       ) : null}
 
-      {diff ? <DiffViewer state={diff} onClose={() => setDiff(null)} /> : null}
+      {diff ? <DiffViewer state={diff} onClose={closeDiff} /> : null}
 
       <DialogHost
-        locations={locations}
-        onOpenViewer={setViewer}
         onToast={addToast}
-        onSetNewItemHours={(h) => setNewItemHours(h)}
-        onSaveLocations={saveLocations}
       />
 
       {bookmarksOpen ? (
@@ -741,12 +679,12 @@ export default function App() {
           bookmarks={bookmarks}
           currentPath={tab.path}
           onGo={(p) => {
-            setBookmarksOpen(false);
+            closeBookmarks();
             goTo(side, p);
           }}
           onAdd={addBookmark}
           onRemove={removeBookmark}
-          onClose={() => setBookmarksOpen(false)}
+          onClose={closeBookmarks}
         />
       ) : null}
 
@@ -755,21 +693,21 @@ export default function App() {
           drives={drives}
           onPick={(p) => {
             const target = drivesMenu;
-            setDrivesMenu(null);
+            closeDrivesMenu();
             goTo(target, p);
           }}
           onAddNetwork={() => {
-            setDrivesMenu(null);
+            closeDrivesMenu();
             setDialog({ kind: "network" });
           }}
-          onClose={() => setDrivesMenu(null)}
+          onClose={closeDrivesMenu}
         />
       ) : null}
 
       {commandOpen ? (
         <CommandPalette
           commands={commands}
-          onClose={() => setCommandOpen(false)}
+          onClose={closeCommands}
         />
       ) : null}
 
@@ -777,7 +715,7 @@ export default function App() {
         <Finder
           initialRoot={tab.path}
           selectedRoots={selectedDirPaths}
-          onClose={() => setFinderOpen(false)}
+          onClose={closeFinder}
           onOpen={openFound}
           onOpenFile={openFoundFile}
           focusSignal={finderFocus}

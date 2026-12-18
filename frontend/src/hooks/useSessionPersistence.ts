@@ -2,27 +2,23 @@
 // dual-panel session) to the backend. Writes are debounced while the app runs,
 // and a best-effort flush on window close makes sure anything within the
 // debounce window is not lost.
+//
+// The workspace (bookmarks, locations, boot flag) and the session both come
+// from stores, so the hook no longer needs the caller to pass them in.
 
 import { useEffect, useRef } from 'react';
 import { api, isWails } from '../api';
 import { useSessionStore } from '../store/sessionStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 import { buildSession } from '../lib/panelState';
-import type { Bookmark, NetLocation } from '../types';
 
 const SAVE_DEBOUNCE_MS = 700;
 
-export interface SessionPersistenceState {
-  bookmarks: Bookmark[];
-  locations: NetLocation[];
-  booted: boolean;
-}
-
-export function useSessionPersistence({
-  bookmarks,
-  locations,
-  booted,
-}: SessionPersistenceState): void {
+export function useSessionPersistence(): void {
   const panels = useSessionStore((s) => s.panels);
+  const bookmarks = useWorkspaceStore((s) => s.bookmarks);
+  const locations = useWorkspaceStore((s) => s.locations);
+  const booted = useWorkspaceStore((s) => s.booted);
   const saveTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -38,15 +34,15 @@ export function useSessionPersistence({
   }, [bookmarks, locations, panels, booted]);
 
   // Keep the latest state reachable for the flush on close.
-  const sessionRef = useRef({ bookmarks, locations, panels, booted });
-  sessionRef.current = { bookmarks, locations, panels, booted };
+  const latestRef = useRef({ bookmarks, locations, panels, booted });
+  latestRef.current = { bookmarks, locations, panels, booted };
 
   useEffect(() => {
     if (!isWails()) {
       return;
     }
     const flush = () => {
-      const latest = sessionRef.current;
+      const latest = latestRef.current;
       if (!latest.booted) {
         return;
       }

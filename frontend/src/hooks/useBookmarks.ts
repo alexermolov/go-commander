@@ -1,11 +1,13 @@
-// useBookmarks owns the bookmark list and its menu: adding and removing
-// entries, bookmarking the active directory and the menu overlay state.
-// Persistence happens elsewhere (useSessionPersistence saves the list).
+// useBookmarks composes the workspace store's bookmark list with the toast and
+// the active-directory shortcut: adding and removing entries, bookmarking the
+// active directory and the menu overlay state. The list itself and its
+// persistence live in the workspace store and useSessionPersistence.
 
-import { useCallback, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
+import { useCallback } from 'react';
 import type { I18nValue } from '../i18n';
 import type { Bookmark } from '../types';
+import { useUiStore } from '../store/uiStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 import { baseName, uid } from '../utils';
 
 export interface BookmarksOptions {
@@ -16,9 +18,10 @@ export interface BookmarksOptions {
 
 export interface Bookmarks {
   bookmarks: Bookmark[];
-  setBookmarks: Dispatch<SetStateAction<Bookmark[]>>;
+  setBookmarks: (bookmarks: Bookmark[]) => void;
   bookmarksOpen: boolean;
-  setBookmarksOpen: Dispatch<SetStateAction<boolean>>;
+  openBookmarks: () => void;
+  closeBookmarks: () => void;
   addBookmark: (b: Bookmark) => void;
   removeBookmark: (id: string) => void;
   addCurrent: () => void;
@@ -29,20 +32,23 @@ export function useBookmarks({
   t,
   currentPath,
 }: BookmarksOptions): Bookmarks {
-  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
-  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const bookmarks = useWorkspaceStore((s) => s.bookmarks);
+  const setBookmarks = useWorkspaceStore((s) => s.setBookmarks);
+  const addBookmarkEntry = useWorkspaceStore((s) => s.addBookmark);
+  const removeBookmark = useWorkspaceStore((s) => s.removeBookmark);
+  // The menu's open state lives in the ui store so the palette and keyboard
+  // handlers can open it without App threading the setter down.
+  const bookmarksOpen = useUiStore((s) => s.bookmarksOpen);
+  const openBookmarks = useUiStore((s) => s.openBookmarks);
+  const closeBookmarks = useUiStore((s) => s.closeBookmarks);
 
   const addBookmark = useCallback(
     (b: Bookmark) => {
-      setBookmarks((prev) => [...prev, b]);
+      addBookmarkEntry(b);
       addToast(t('toast.bookmarkAdded'), 'info');
     },
-    [addToast, t],
+    [addBookmarkEntry, addToast, t],
   );
-
-  const removeBookmark = useCallback((id: string) => {
-    setBookmarks((prev) => prev.filter((b) => b.id !== id));
-  }, []);
 
   const addCurrent = useCallback(() => {
     addBookmark({
@@ -56,7 +62,8 @@ export function useBookmarks({
     bookmarks,
     setBookmarks,
     bookmarksOpen,
-    setBookmarksOpen,
+    openBookmarks,
+    closeBookmarks,
     addBookmark,
     removeBookmark,
     addCurrent,
