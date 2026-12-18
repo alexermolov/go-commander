@@ -5,24 +5,24 @@
 
 import { useEffect, useRef } from 'react';
 import { api, isWails } from '../api';
+import { useSessionStore } from '../store/sessionStore';
 import { buildSession } from '../lib/panelState';
-import type { Bookmark, NetLocation, PanelState, Side } from '../types';
+import type { Bookmark, NetLocation } from '../types';
 
 const SAVE_DEBOUNCE_MS = 700;
 
 export interface SessionPersistenceState {
   bookmarks: Bookmark[];
   locations: NetLocation[];
-  panels: Record<Side, PanelState>;
   booted: boolean;
 }
 
 export function useSessionPersistence({
   bookmarks,
   locations,
-  panels,
   booted,
 }: SessionPersistenceState): void {
+  const panels = useSessionStore((s) => s.panels);
   const saveTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {

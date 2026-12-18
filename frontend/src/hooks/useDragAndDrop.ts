@@ -2,18 +2,17 @@
 // dropped from the OS. Drops into an editable archive are routed through
 // startArchiveAdd; everything else opens the copy/move dialog.
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import type { DragEvent } from 'react';
 import { isWails, onFileDrop } from '../api';
 import { COMMANDER_MIME, type Row } from '../components/FileTable';
 import { useDialogsStore } from '../store/dialogsStore';
-import type { PanelState, Side } from '../types';
+import { useSessionStore } from '../store/sessionStore';
+import type { Side } from '../types';
 import { activeTabOf } from '../lib/panelState';
 import { hostDirOf, isEditableArchiveDir, isVirtualPath, joinPath } from '../utils';
 
 export interface DragAndDropOptions {
-  panels: Record<Side, PanelState>;
-  side: Side;
   startArchiveAdd: (op: 'copy' | 'move', sources: string[], destDir: string) => void;
 }
 
@@ -23,19 +22,13 @@ export interface DragAndDropHandlers {
 }
 
 export function useDragAndDrop({
-  panels,
-  side,
   startArchiveAdd,
 }: DragAndDropOptions): DragAndDropHandlers {
   const setDialog = useDialogsStore((s) => s.setDialog);
-  const panelsRef = useRef(panels);
-  panelsRef.current = panels;
-  const sideRef = useRef<Side>(side);
-  sideRef.current = side;
 
   const handleRowDragStart = useCallback(
     (s: Side, row: Row, e: DragEvent) => {
-      const t = activeTabOf(panels[s]);
+      const t = activeTabOf(useSessionStore.getState().panels[s]);
       if (!t || !row.entry) {
         return;
       }
@@ -49,12 +42,12 @@ export function useDragAndDrop({
       e.dataTransfer.setData('text/plain', paths.join('\n'));
       e.dataTransfer.effectAllowed = 'copyMove';
     },
-    [panels],
+    [],
   );
 
   const handleDropRow = useCallback(
     (targetSide: Side, row: Row | null, e: DragEvent) => {
-      const targetTab = activeTabOf(panels[targetSide]);
+      const targetTab = activeTabOf(useSessionStore.getState().panels[targetSide]);
       if (!targetTab) {
         return;
       }
@@ -106,7 +99,7 @@ export function useDragAndDrop({
 
       setDialog({ kind: 'copymove', op, sources: sourcePaths, dest: destDir });
     },
-    [panels, setDialog, startArchiveAdd],
+    [setDialog, startArchiveAdd],
   );
 
   // External OS file drop (e.g. from Explorer).
@@ -117,11 +110,12 @@ export function useDragAndDrop({
     const cancel = onFileDrop((x, y, paths) => {
       const el = document.elementFromPoint(x, y) as HTMLElement | null;
       const panelEl = el?.closest<HTMLElement>('[data-side]');
-      const targetSide = (panelEl?.dataset.side as Side) ?? sideRef.current;
+      const st = useSessionStore.getState();
+      const targetSide = (panelEl?.dataset.side as Side) ?? st.side;
       const rowEl = el?.closest<HTMLElement>('[data-entry-path]');
       const rowPath = rowEl?.dataset.entryPath;
       const rowIsDir = rowEl?.dataset.entryDir === '1';
-      const t = activeTabOf(panelsRef.current[targetSide]);
+      const t = activeTabOf(st.panels[targetSide]);
       if (!t) {
         return;
       }

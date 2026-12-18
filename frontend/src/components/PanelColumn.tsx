@@ -4,7 +4,8 @@
 // handlers (each already takes a Side as its first argument).
 
 import React from 'react';
-import type { Drive, PanelState, Side, SortKey } from '../types';
+import type { Drive, Side } from '../types';
+import { useSessionStore } from '../store/sessionStore';
 import { activeTabOf } from '../lib/panelState';
 import { archiveFileOf, innerPathOf, isVirtualPath } from '../utils';
 import Panel from './Panel';
@@ -13,8 +14,6 @@ import type { Row } from './FileTable';
 
 interface Props {
   side: Side;
-  panel: PanelState;
-  active: boolean;
   drives: Drive[];
   rows: Row[];
   diffMap?: Record<string, string>;
@@ -25,28 +24,17 @@ interface Props {
   terminalOpen: boolean;
   terminalCwd: string;
   terminalTick: number;
-  load: (s: Side, tabId: string, path: string) => Promise<void>;
-  setSide: (s: Side) => void;
-  setCursor: (s: Side, index: number) => void;
   activateRow: (s: Side, row: Row) => void;
   toggleSelect: (s: Side, name: string) => void;
   openRowContextMenu: (s: Side, row: Row, e: React.MouseEvent) => void;
-  sortBy: (s: Side, key: SortKey) => void;
-  setFilter: (s: Side, value: string) => void;
-  toggleHidden: (s: Side) => void;
   handleRowDragStart: (s: Side, row: Row, e: React.DragEvent) => void;
   handleDropRow: (s: Side, row: Row | null, e: React.DragEvent) => void;
-  newTab: (s: Side) => void;
-  closeTab: (s: Side) => void;
-  selectTab: (s: Side, index: number) => void;
   closeTerminal: (s: Side) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
 export default function PanelColumn({
   side,
-  panel,
-  active,
   drives,
   rows,
   diffMap,
@@ -57,23 +45,20 @@ export default function PanelColumn({
   terminalOpen,
   terminalCwd,
   terminalTick,
-  load,
-  setSide,
-  setCursor,
   activateRow,
   toggleSelect,
   openRowContextMenu,
-  sortBy,
-  setFilter,
-  toggleHidden,
   handleRowDragStart,
   handleDropRow,
-  newTab,
-  closeTab,
-  selectTab,
   closeTerminal,
   onToast,
 }: Props) {
+  // The panel, its active flag and all navigation actions live in the session
+  // store, so App only passes the app-level handlers and presentation props.
+  const panel = useSessionStore((s) => s.panels[side]);
+  const active = useSessionStore((s) => s.side === side);
+  const { load, setSide, setCursor, sortBy, setFilter, toggleHidden, newTab, closeTab, selectTab } =
+    useSessionStore.getState();
   const t = activeTabOf(panel)!;
   const virtual = isVirtualPath(t.path);
   const archivePath = virtual ? (archiveFileOf(t.path) ?? '') : t.path;

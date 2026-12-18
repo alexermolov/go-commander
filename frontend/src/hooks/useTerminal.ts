@@ -2,15 +2,11 @@
 // restart counters and the working directory each terminal starts in.
 
 import { useCallback, useState } from 'react';
-import type { PanelState, Side } from '../types';
+import type { Side } from '../types';
+import { useSessionStore } from '../store/sessionStore';
 import { activeTabOf } from '../lib/panelState';
 import { focusPanelBody } from '../lib/dom';
 import { hostDirOf, isRemotePath } from '../utils';
-
-export interface TerminalOptions {
-  panels: Record<Side, PanelState>;
-  side: Side;
-}
 
 export interface Terminals {
   terminalOpen: Record<Side, boolean>;
@@ -21,7 +17,9 @@ export interface Terminals {
   terminalHere: () => void;
 }
 
-export function useTerminal({ panels, side }: TerminalOptions): Terminals {
+export function useTerminal(): Terminals {
+  const panels = useSessionStore((s) => s.panels);
+  const side = useSessionStore((s) => s.side);
   const [terminalOpen, setTerminalOpen] = useState<Record<Side, boolean>>({
     left: false,
     right: false,

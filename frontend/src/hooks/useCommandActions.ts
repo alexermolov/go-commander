@@ -7,22 +7,12 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { CommandActions } from '../lib/commands';
 import { useDialogsStore } from '../store/dialogsStore';
-import type { Side, SortKey } from '../types';
+import { useSessionStore } from '../store/sessionStore';
+import type { Side } from '../types';
 
 export interface CommandActionsOptions {
-  side: Side;
-  otherSide: Side;
-  setSide: Dispatch<SetStateAction<Side>>;
-  goUp: (s: Side) => void;
-  refresh: (s: Side, focusName?: string) => Promise<void>;
-  refreshBoth: () => Promise<void>;
-  newTab: (s: Side) => void;
-  closeTab: (s: Side) => void;
-  cycleTab: (s: Side, delta: number) => void;
-  sortBy: (s: Side, key: SortKey) => void;
   selectAll: (s: Side) => void;
   clearSelection: (s: Side) => void;
-  toggleHidden: (s: Side) => void;
   computeSize: (s: Side, allSelected: boolean) => void;
   setPathEditTick: Dispatch<SetStateAction<number>>;
   setFinderOpen: Dispatch<SetStateAction<boolean>>;
@@ -55,19 +45,8 @@ export interface CommandActionsOptions {
 
 export function useCommandActions(opts: CommandActionsOptions): CommandActions {
   const {
-    side,
-    otherSide,
-    setSide,
-    goUp,
-    refresh,
-    refreshBoth,
-    newTab,
-    closeTab,
-    cycleTab,
-    sortBy,
     selectAll,
     clearSelection,
-    toggleHidden,
     computeSize,
     setPathEditTick,
     setFinderOpen,
@@ -99,6 +78,19 @@ export function useCommandActions(opts: CommandActionsOptions): CommandActions {
   } = opts;
 
   const setDialog = useDialogsStore((s) => s.setDialog);
+  // Session state and its navigation actions come straight from the store, so
+  // the palette follows the active side without App threading them in.
+  const side = useSessionStore((s) => s.side);
+  const setSide = useSessionStore((s) => s.setSide);
+  const goUp = useSessionStore((s) => s.goUp);
+  const refresh = useSessionStore((s) => s.refresh);
+  const refreshBoth = useSessionStore((s) => s.refreshBoth);
+  const newTab = useSessionStore((s) => s.newTab);
+  const closeTab = useSessionStore((s) => s.closeTab);
+  const cycleTab = useSessionStore((s) => s.cycleTab);
+  const sortBy = useSessionStore((s) => s.sortBy);
+  const toggleHidden = useSessionStore((s) => s.toggleHidden);
+  const otherSide: Side = side === 'left' ? 'right' : 'left';
 
   return {
     goUp: () => goUp(side),

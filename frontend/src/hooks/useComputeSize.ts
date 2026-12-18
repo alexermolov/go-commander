@@ -4,15 +4,14 @@
 
 import { useCallback } from 'react';
 import { api } from '../api';
-import type { PanelState, Side, TabState } from '../types';
+import { useSessionStore } from '../store/sessionStore';
+import type { Side, TabState } from '../types';
 import { activeTabOf, rowsFor } from '../lib/panelState';
 import { joinPath } from '../utils';
 
 export type PanelMutator = (side: Side, fn: (tab: TabState) => TabState) => void;
 
 export interface ComputeSizeOptions {
-  panels: Record<Side, PanelState>;
-  mutate: PanelMutator;
   addToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
@@ -20,11 +19,9 @@ export interface SizeCalculator {
   computeSize: (side: Side, allSelected: boolean) => void;
 }
 
-export function useComputeSize({
-  panels,
-  mutate,
-  addToast,
-}: ComputeSizeOptions): SizeCalculator {
+export function useComputeSize({ addToast }: ComputeSizeOptions): SizeCalculator {
+  const panels = useSessionStore((s) => s.panels);
+  const mutate = useSessionStore((s) => s.mutate);
   const computeSize = useCallback(
     (s: Side, allSelected: boolean) => {
       const t = activeTabOf(panels[s]);

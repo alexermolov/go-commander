@@ -19,6 +19,8 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { useDialogsStore } from '../store/dialogsStore';
 import { useOpsStore } from '../store/opsStore';
+import { useSessionStore } from '../store/sessionStore';
+import { activeTabOf } from '../lib/panelState';
 import type { NetLocation, OpResult, ViewerState } from '../types';
 import {
   archiveFileOf,
@@ -48,12 +50,7 @@ export type Dialog =
   | { kind: 'newitemhours'; defaultValue: string };
 
 interface DialogHostProps {
-  /** Directory new entries are created in and renames happen relative to. */
-  dir: string;
   locations: NetLocation[];
-  onRefresh: () => void;
-  onRefreshBoth: () => Promise<void>;
-  onFocusName?: (name: string) => Promise<void>;
   onOpenViewer: (state: ViewerState) => void;
   onToast: (text: string, kind?: 'info' | 'error') => void;
   onSetNewItemHours: (hours: number) => void;
@@ -61,17 +58,25 @@ interface DialogHostProps {
 }
 
 export default function DialogHost({
-  dir,
   locations,
-  onRefresh,
-  onRefreshBoth,
-  onFocusName,
   onOpenViewer,
   onToast,
   onSetNewItemHours,
   onSaveLocations,
 }: DialogHostProps) {
   const { t } = useI18n();
+  // The directory new entries are created in, and the refresh/focus callbacks,
+  // come from the session store, so App no longer threads them in.
+  const dir = useSessionStore((s) => activeTabOf(s.panels[s.side])!.path);
+  const onRefresh = () => {
+    const st = useSessionStore.getState();
+    void st.refresh(st.side);
+  };
+  const onRefreshBoth = () => useSessionStore.getState().refreshBoth();
+  const onFocusName = (name: string) => {
+    const st = useSessionStore.getState();
+    return st.refresh(st.side, name);
+  };
   // The active dialog and its closer live in the store, so callers only need to
   // open a dialog (setDialog) without passing a close handler down here.
   const dialog = useDialogsStore((s) => s.dialog);
@@ -106,7 +111,7 @@ export default function DialogHost({
       }
       onClose();
       await onRefreshBoth();
-      await onFocusName?.(value);
+      await onFocusName(value);
       return;
     }
     const res = await api.mkdir(target);
@@ -115,7 +120,7 @@ export default function DialogHost({
       return;
     }
     onClose();
-    await onFocusName?.(value);
+    await onFocusName(value);
   };
 
   const onCreateFile = async (value: string) => {

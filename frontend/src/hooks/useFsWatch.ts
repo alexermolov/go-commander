@@ -3,45 +3,42 @@
 // copy/move/delete, an archive edit, a terminal command or an external edit —
 // refreshes the affected panel without a manual F2. The backend debounces
 // bursts of events, so a large copy refreshes once it settles.
+//
+// It reads the panels and the refresh action from the session store, so App no
+// longer has to derive the watched directories or pass the refresh handler in.
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { api, isWails, onFsChanged } from '../api';
-import type { Side } from '../types';
+import { useSessionStore } from '../store/sessionStore';
+import { activeTabOf } from '../lib/panelState';
 import { pathKey } from '../utils';
 
-export interface FsWatchDirs {
-  left: string;
-  right: string;
-}
-
-export function useFsWatch(
-  dirs: FsWatchDirs,
-  refresh: (s: Side) => Promise<unknown> | void,
-): void {
-  const watchDirsRef = useRef(dirs);
-  watchDirsRef.current = dirs;
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
+export function useFsWatch(): void {
+  const panels = useSessionStore((s) => s.panels);
+  const left = activeTabOf(panels.left)?.path ?? '';
+  const right = activeTabOf(panels.right)?.path ?? '';
 
   useEffect(() => {
     if (!isWails()) {
       return;
     }
-    void api.watch([dirs.left, dirs.right].filter(Boolean));
-  }, [dirs.left, dirs.right]);
+    void api.watch([left, right].filter(Boolean));
+  }, [left, right]);
 
   useEffect(() => {
     if (!isWails()) {
       return;
     }
     return onFsChanged((dir) => {
+      const st = useSessionStore.getState();
+      const l = activeTabOf(st.panels.left)?.path ?? '';
+      const r = activeTabOf(st.panels.right)?.path ?? '';
       const key = pathKey(dir);
-      const current = watchDirsRef.current;
-      if (key === pathKey(current.left)) {
-        void refreshRef.current('left');
+      if (key === pathKey(l)) {
+        void st.refresh('left');
       }
-      if (key === pathKey(current.right)) {
-        void refreshRef.current('right');
+      if (key === pathKey(r)) {
+        void st.refresh('right');
       }
     });
   }, []);

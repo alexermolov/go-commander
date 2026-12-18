@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Row } from '../components/FileTable';
 import type { PanelState, Side } from '../types';
+import { useSessionStore } from '../store/sessionStore';
 import { activeTabOf, rowsFor } from '../lib/panelState';
 
 export interface GlobalKeyActions {
@@ -63,12 +64,69 @@ export interface GlobalKeyOptions {
   actions: GlobalKeyActions;
 }
 
-export function useGlobalKeys(options: GlobalKeyOptions): void {
+// The session-owned actions (navigation, tabs, cursor, filters) are read from
+// the session store by useGlobalKeys, so callers only supply the app-level
+// callbacks here.
+export type AppKeyActions = Omit<
+  GlobalKeyActions,
+  | 'focusSide'
+  | 'cycleTab'
+  | 'newTab'
+  | 'closeTab'
+  | 'refresh'
+  | 'goTo'
+  | 'historyGo'
+  | 'moveCursor'
+  | 'setCursor'
+  | 'goUp'
+  | 'setFilter'
+  | 'toggleHidden'
+>;
+
+export interface GlobalKeyHookOptions {
+  /** True while any overlay that captures keys is open. */
+  overlayOpen: boolean;
+  terminalOpen: boolean;
+  leftFilterRef: RefObject<HTMLInputElement | null>;
+  rightFilterRef: RefObject<HTMLInputElement | null>;
+  actions: AppKeyActions;
+}
+
+export function useGlobalKeys(options: GlobalKeyHookOptions): void {
   const ref = useRef(options);
   ref.current = options;
 
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => runGlobalKey(e, ref.current);
+    const handler = (e: KeyboardEvent) => {
+      // Merge the current session state and its navigation actions with the
+      // app-level callbacks, then dispatch against the fully resolved options.
+      const st = useSessionStore.getState();
+      const o = ref.current;
+      runGlobalKey(e, {
+        overlayOpen: o.overlayOpen,
+        terminalOpen: o.terminalOpen,
+        side: st.side,
+        otherSide: st.side === 'left' ? 'right' : 'left',
+        panels: st.panels,
+        leftFilterRef: o.leftFilterRef,
+        rightFilterRef: o.rightFilterRef,
+        actions: {
+          focusSide: st.setSide,
+          cycleTab: st.cycleTab,
+          newTab: st.newTab,
+          closeTab: st.closeTab,
+          refresh: st.refresh,
+          goTo: st.goTo,
+          historyGo: st.historyGo,
+          moveCursor: st.moveCursor,
+          setCursor: st.setCursor,
+          goUp: st.goUp,
+          setFilter: st.setFilter,
+          toggleHidden: st.toggleHidden,
+          ...o.actions,
+        },
+      });
+    };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);

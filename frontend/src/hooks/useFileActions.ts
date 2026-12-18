@@ -8,7 +8,8 @@ import { api, copyText } from '../api';
 import type { I18nValue } from '../i18n';
 import { useDialogsStore } from '../store/dialogsStore';
 import { useOpsStore } from '../store/opsStore';
-import type { OpResult, PanelState, Side, TabState } from '../types';
+import { useSessionStore } from '../store/sessionStore';
+import type { OpResult, Side } from '../types';
 import { activeTabOf, rowsFor } from '../lib/panelState';
 import {
   archiveFileOf,
@@ -33,10 +34,6 @@ export interface CursorEntry {
 }
 
 export interface FileActionsOptions {
-  panels: Record<Side, PanelState>;
-  side: Side;
-  tab: TabState;
-  otherTab: TabState | undefined;
   addToast: (text: string, kind?: 'info' | 'error') => void;
   t: I18nValue['t'];
 }
@@ -62,14 +59,14 @@ export interface FileActions {
 }
 
 export function useFileActions({
-  panels,
-  side,
-  tab,
-  otherTab,
   addToast,
   t,
 }: FileActionsOptions): FileActions {
+  const panels = useSessionStore((s) => s.panels);
+  const side = useSessionStore((s) => s.side);
   const otherSide: Side = side === 'left' ? 'right' : 'left';
+  const tab = activeTabOf(panels[side])!;
+  const otherTab = activeTabOf(panels[otherSide]);
   // Dialog opening and queue completion come from the global stores, so these
   // actions need no setters or waiters passed in from App.
   const setDialog = useDialogsStore((s) => s.setDialog);

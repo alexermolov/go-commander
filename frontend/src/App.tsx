@@ -54,7 +54,7 @@ import { cursorRowClientPoint } from "./lib/dom";
 import { buildCommands } from "./lib/commands";
 import { useGlobalKeys } from "./hooks/useGlobalKeys";
 import { useCommandActions } from "./hooks/useCommandActions";
-import { usePanelNavigation } from "./hooks/usePanelNavigation";
+import { useSessionStore } from "./store/sessionStore";
 import { useSessionPersistence } from "./hooks/useSessionPersistence";
 import { useFsWatch } from "./hooks/useFsWatch";
 import { useDragAndDrop } from "./hooks/useDragAndDrop";
@@ -67,32 +67,13 @@ import { pickDefaultDrive, sanitizeSessionTabs } from "./lib/startup";
 // --------------------------------------------------------------------- app
 
 export default function App() {
-  const {
-    panels,
-    setPanels,
-    side,
-    setSide,
-    tab,
-    otherSide,
-    otherTab,
-    mutate,
-    setCursor,
-    moveCursor,
-    load,
-    goTo,
-    goUp,
-    refresh,
-    refreshBoth,
-    historyGo,
-    revealFile,
-    toggleHidden,
-    newTab,
-    closeTab,
-    selectTab,
-    cycleTab,
-    sortBy,
-    setFilter,
-  } = usePanelNavigation();
+  const panels = useSessionStore((s) => s.panels);
+  const side = useSessionStore((s) => s.side);
+  // Navigation actions are stable references defined once in the store, so
+  // reading them from the current state avoids subscribing to them.
+  const { setPanels, mutate, moveCursor, load, goTo, refreshBoth, revealFile } =
+    useSessionStore.getState();
+  const tab = activeTabOf(panels[side])!;
   const [drives, setDrives] = useState<Drive[]>([]);
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const [diff, setDiff] = useState<DiffState | null>(null);
@@ -141,9 +122,9 @@ export default function App() {
     closeTerminal,
     toggleTerminal,
     terminalHere,
-  } = useTerminal({ panels, side });
+  } = useTerminal();
 
-  const { computeSize } = useComputeSize({ panels, mutate, addToast });
+  const { computeSize } = useComputeSize({ addToast });
 
   useEffect(() => {
     localStorage.setItem("gc.highlightNew", String(highlightNew));
@@ -217,20 +198,11 @@ export default function App() {
 
   // Persist bookmarks, network locations and the session; debounced, with a
   // best-effort flush when the window closes.
-  useSessionPersistence({ bookmarks, locations, panels, booted });
+  useSessionPersistence({ bookmarks, locations, booted });
 
   // Keep the backend directory watcher pointed at the two panels' current
   // directories so any change on disk refreshes the affected panel.
-  const leftDir = activeTabOf(panels.left)?.path ?? "";
-  const rightDir = activeTabOf(panels.right)?.path ?? "";
-  useFsWatch({ left: leftDir, right: rightDir }, refresh);
-
-  const focusOnName = useCallback(
-    async (name: string) => {
-      await refresh(side, name);
-    },
-    [refresh, side],
-  );
+  useFsWatch();
 
   // openFoundFile shows a search hit in the viewer without closing the finder
   // (F3 to view, F4 to edit), mirroring Total Commander.
@@ -357,10 +329,6 @@ export default function App() {
     clipboardCut,
     clipboardPaste,
   } = useFileActions({
-    panels,
-    side,
-    tab,
-    otherTab,
     addToast,
     t,
   });
@@ -595,37 +563,23 @@ export default function App() {
       finderOpen,
     ),
     terminalOpen: terminalOpen.left || terminalOpen.right,
-    side,
-    otherSide,
-    panels,
     leftFilterRef,
     rightFilterRef,
     actions: {
       toggleTerminal,
       openCommands,
       editPath: () => setPathEditTick((x) => x + 1),
-      focusSide: setSide,
       openBookmarks: () => setBookmarksOpen(true),
       openDrivesMenu: setDrivesMenu,
       openFinder: () => setFinderOpen(true),
-      cycleTab,
-      newTab,
-      closeTab,
       addBookmarkCurrent: addCurrent,
       clearSelection,
       selectAll,
-      refresh,
-      goTo,
-      historyGo,
       startArchive,
       startExtract,
       openContextMenu: openCursorContextMenu,
       calcSize: computeSize,
-      toggleHidden,
-      moveCursor,
-      setCursor,
       activateRow,
-      goUp,
       toggleSelectAtCursor,
       openViewer,
       startNewFile,
@@ -636,7 +590,6 @@ export default function App() {
       startDelete,
       startProperties,
       copyPath: () => void copyPaths(false),
-      setFilter,
       clipboardCopy,
       clipboardCut,
       clipboardPaste,
@@ -645,8 +598,6 @@ export default function App() {
 
   // Drag rows between panels and accept files dropped from the OS.
   const { handleRowDragStart, handleDropRow } = useDragAndDrop({
-    panels,
-    side,
     startArchiveAdd,
   });
 
@@ -691,19 +642,8 @@ export default function App() {
   // Command palette actions. Built fresh each render so the entries always
   // close over the current handlers, active side and language.
   const commandActions = useCommandActions({
-    side,
-    otherSide,
-    setSide,
-    goUp,
-    refresh,
-    refreshBoth,
-    newTab,
-    closeTab,
-    cycleTab,
-    sortBy,
     selectAll,
     clearSelection,
-    toggleHidden,
     computeSize,
     setPathEditTick,
     setFinderOpen,
@@ -747,8 +687,6 @@ export default function App() {
           <PanelColumn
             key={s}
             side={s}
-            panel={panels[s]}
-            active={side === s}
             drives={drives}
             rows={s === "left" ? leftRows : rightRows}
             diffMap={s === "left" ? leftDiffMap : rightDiffMap}
@@ -759,20 +697,11 @@ export default function App() {
             terminalOpen={terminalOpen[s]}
             terminalCwd={cursorDir(s)}
             terminalTick={terminalTick[s]}
-            load={load}
-            setSide={setSide}
-            setCursor={setCursor}
             activateRow={activateRow}
             toggleSelect={toggleSelect}
             openRowContextMenu={openRowContextMenu}
-            sortBy={sortBy}
-            setFilter={setFilter}
-            toggleHidden={toggleHidden}
             handleRowDragStart={handleRowDragStart}
             handleDropRow={handleDropRow}
-            newTab={newTab}
-            closeTab={closeTab}
-            selectTab={selectTab}
             closeTerminal={closeTerminal}
             onToast={addToast}
           />
@@ -800,11 +729,7 @@ export default function App() {
       {diff ? <DiffViewer state={diff} onClose={() => setDiff(null)} /> : null}
 
       <DialogHost
-        dir={tab.path}
         locations={locations}
-        onRefresh={() => refresh(side)}
-        onRefreshBoth={refreshBoth}
-        onFocusName={focusOnName}
         onOpenViewer={setViewer}
         onToast={addToast}
         onSetNewItemHours={(h) => setNewItemHours(h)}
