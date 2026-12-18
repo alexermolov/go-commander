@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"testing"
 )
 
@@ -122,9 +123,12 @@ func TestResolveNoLocation(t *testing.T) {
 	}
 }
 
-// TestResolveMtpStub verifies the mtp scheme produces the documented
-// unsupported-error rather than a silent no-op.
+// TestResolveMtpStub verifies the mtp scheme reports an unsupported error on
+// platforms without WPD integration rather than silently doing nothing.
 func TestResolveMtpStub(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("MTP is implemented on Windows via WPD")
+	}
 	m := NewManager()
 	_, _, err := m.Resolve(context.Background(), "mtp://pixel-8/DCIM")
 	if !errors.Is(err, ErrMTPUnsupported) {

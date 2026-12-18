@@ -1223,6 +1223,27 @@ export default function App() {
 
   const openCommands = useCallback(() => setCommandOpen(true), []);
 
+  // refreshDrives reloads the drive list (local disks, saved network
+  // locations and attached MTP devices) so newly plugged-in phones appear
+  // without restarting the app.
+  const refreshDrives = useCallback(() => {
+    if (!isWails()) {
+      return;
+    }
+    void api
+      .drives()
+      .then((d) => setDrives(d))
+      .catch(() => {});
+  }, []);
+
+  // Refresh disks and phones every time the drive menu opens, so devices
+  // plugged in or removed after launch show up in the list.
+  useEffect(() => {
+    if (drivesMenu) {
+      refreshDrives();
+    }
+  }, [drivesMenu, refreshDrives]);
+
   useGlobalKeys({
     overlayOpen: Boolean(
       viewer || diff || dialog || passwordPrompt || bookmarksOpen || drivesMenu || commandOpen || finderOpen,

@@ -42,7 +42,15 @@ export interface PathInfo {
   error?: string;
 }
 
-export type DriveKind = 'fixed' | 'removable' | 'network' | 'remote' | 'cdrom' | 'ram' | 'unknown';
+export type DriveKind =
+  | 'fixed'
+  | 'removable'
+  | 'network'
+  | 'remote'
+  | 'mtp'
+  | 'cdrom'
+  | 'ram'
+  | 'unknown';
 
 export interface Drive {
   path: string;

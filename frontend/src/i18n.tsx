@@ -320,6 +320,7 @@ const ruStrings = {
   'menu.bookmarksHint': '↑↓ — выбор, Enter — перейти, Del — удалить',
   'menu.freeOf': '{free} свободно из {total}',
   'menu.networkLocation': 'Сетевое размещение',
+  'menu.mtpDevice': 'Телефон (MTP)',
   'menu.addNetwork': 'Добавить сетевое размещение…',
   'menu.addNetworkHint': 'SFTP, FTP, WebDAV, SMB',
 
@@ -686,6 +687,7 @@ const enStrings: Record<MessageKey, string> = {
   'menu.bookmarksHint': '↑↓ — select, Enter — go, Del — remove',
   'menu.freeOf': '{free} free of {total}',
   'menu.networkLocation': 'Network location',
+  'menu.mtpDevice': 'Phone (MTP)',
   'menu.addNetwork': 'Add network location…',
   'menu.addNetworkHint': 'SFTP, FTP, WebDAV, SMB',
 

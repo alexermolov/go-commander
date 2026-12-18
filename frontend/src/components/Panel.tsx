@@ -5,6 +5,22 @@ import { useI18n } from '../i18n';
 import { baseName, formatCount, formatSize } from '../utils';
 import FileTable, { type Row } from './FileTable';
 
+// prettifyPath renders an MTP path with its device name instead of the opaque
+// hex-encoded authority, so "mtp://5c5c.../Internal storage" reads as
+// "HONOR Magic V5/Internal storage". Other paths are returned unchanged.
+function prettifyPath(path: string, drives: Drive[]): string {
+  if (!path.startsWith('mtp://')) {
+    return path;
+  }
+  const drive = drives.find((d) => d.kind === 'mtp' && path.startsWith(d.path));
+  if (!drive) {
+    return path;
+  }
+  const rest = path.slice(drive.path.length).replace(/^\/+/, '');
+  const label = drive.label || 'MTP';
+  return rest ? `${label}/${rest}` : label;
+}
+
 interface Props {
   side: Side;
   panel: PanelState;
@@ -214,7 +230,7 @@ export default function Panel({
               <span className="path-inner">{innerPath === '.' ? '' : innerPath}</span>
             </>
           ) : (
-            <span className="path-real">{tab.path}</span>
+            <span className="path-real">{prettifyPath(tab.path, drives)}</span>
           )}
         </div>
         <button

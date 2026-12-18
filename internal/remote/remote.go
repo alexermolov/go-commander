@@ -1,5 +1,5 @@
 // Package remote provides network file system access (SFTP, FTP, WebDAV,
-// SMB) behind a uniform URI-style path syntax:
+// SMB) and Android MTP devices behind a uniform URI-style path syntax:
 //
 //	scheme://host[:port]/path
 //
@@ -12,9 +12,10 @@
 // addresses the file "doc.pdf" inside the share "media" on host "nas"; the
 // root "smb://nas/" lists the available shares.
 //
-// The "mtp" scheme is reserved for Android-style devices over the Windows
-// Portable Devices API; its backend reports a clear error until that
-// integration is implemented.
+// The "mtp" scheme addresses Android-style devices over the Windows Portable
+// Devices API. Device IDs are hex-encoded so they survive the URI authority
+// parsing; the authority is the encoded PnP device path and each device gets
+// its own cached connection.
 //
 // UNC paths (\\server\share\...) are intentionally not handled here: they
 // already work through the OS file system layer.
@@ -359,8 +360,10 @@ func (m *Manager) Resolve(ctx context.Context, vpath string) (Backend, string, e
 	if !found {
 		if kind == KindMTP {
 			// MTP has no credentials; hand the pseudo-location to
-			// the backend so it can report its capabilities.
-			loc = Location{Kind: KindMTP, Host: authority}
+			// the backend so it can report its capabilities. The ID is
+			// derived from the device so each device gets its own
+			// cached connection.
+			loc = Location{ID: "mtp://" + authority, Kind: KindMTP, Host: authority}
 		} else {
 			return nil, "", fmt.Errorf("%s: %w (%s://)", vpath, ErrNoLocation, kind)
 		}

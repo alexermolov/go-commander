@@ -194,10 +194,18 @@ func (s *FS) Split(vpath string) SplitInfo {
 	return SplitInfo{Real: realPath, Inner: inner, Virtual: vfs.IsVirtual(vpath)}
 }
 
-// Drives lists available volumes. Saved network locations are appended as
-// pseudo-drives so panels can navigate to them like any other root.
+// Drives lists available volumes. Connected MTP (Android) devices and saved
+// network locations are appended as pseudo-drives so panels can navigate to
+// them like any other root.
 func (s *FS) Drives() []fsops.Drive {
 	drives := fsops.Drives()
+	for _, dev := range remote.MTPDevices() {
+		drives = append(drives, fsops.Drive{
+			Path:  dev.Path,
+			Label: dev.Name,
+			Kind:  "mtp",
+		})
+	}
 	for _, loc := range remote.Default().Locations() {
 		drives = append(drives, fsops.Drive{
 			Path:  loc.InitialPath(),

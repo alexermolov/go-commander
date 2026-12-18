@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bookmark, Globe, HardDrive, Plus, Trash2, X } from 'lucide-react';
+import { Bookmark, Globe, HardDrive, Plus, Smartphone, Trash2, X } from 'lucide-react';
 import type { Bookmark as BookmarkType, Drive } from '../types';
 import { useI18n } from '../i18n';
 import { formatSize, uid } from '../utils';
@@ -265,14 +265,19 @@ export function DrivesMenu({ drives, onPick, onAddNetwork, onClose }: DrivesProp
               onMouseEnter={() => setActive(i)}
             >
               <span className="popup-item-label">
-                {d.kind === 'remote' ? <Globe size={12} /> : null} {d.path} {d.label ? `(${d.label})` : ''}
+                {d.kind === 'remote' ? <Globe size={12} /> : null}{' '}
+                {d.kind === 'mtp' ? <Smartphone size={12} /> : null}{' '}
+                {d.kind === 'mtp' ? d.label || d.path : d.path}{' '}
+                {d.kind !== 'mtp' && d.label ? `(${d.label})` : ''}
               </span>
               <span className="popup-item-path">
                 {d.total > 0
                   ? t('menu.freeOf', { free: formatSize(d.free), total: formatSize(d.total) })
                   : d.kind === 'remote'
                     ? t('menu.networkLocation')
-                    : d.kind}
+                    : d.kind === 'mtp'
+                      ? t('menu.mtpDevice')
+                      : d.kind}
               </span>
             </div>
           ))}
