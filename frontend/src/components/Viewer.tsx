@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { Compartment, EditorState } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { openSearchPanel, SearchQuery, setSearchQuery } from '@codemirror/search';
+import { findNext, getSearchQuery, openSearchPanel, search, SearchQuery, setSearchQuery } from '@codemirror/search';
 import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
@@ -464,6 +464,7 @@ export default function Viewer({ state, onClose, onToast }: Props) {
       doc: meta.content,
       extensions: [
         basicSetup,
+        search(),
         oneDark,
         EditorView.theme({
           '&': { height: '100%' },
@@ -677,7 +678,15 @@ export default function Viewer({ state, onClose, onToast }: Props) {
     if (key === 'F3') {
       e.preventDefault();
       e.stopPropagation();
-      requestClose();
+      const v = viewRef.current;
+      if (v) {
+        const q = getSearchQuery(v.state);
+        if (q.valid) {
+          findNext(v);
+        } else {
+          openSearchPanel(v);
+        }
+      }
       return;
     }
     if (key === 'F4') {
