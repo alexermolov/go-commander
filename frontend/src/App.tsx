@@ -586,22 +586,21 @@ export default function App() {
 
   // ------------------------------------------------------------- rendering
 
-  // Directory-compare overlays only need the two listings. Selecting the
-  // entries arrays (stable between directory loads) keeps the diff maps from
-  // recomputing — and App from re-rendering — on cursor moves or filter
-  // keystrokes. The table rows themselves are derived inside each PanelColumn.
-  const leftEntriesForDiff = useSessionStore(
-    (s) => activeTabOf(s.panels.left)?.entries,
+  // Directory-compare overlays only need the two listings. When compare mode is
+  // off, skip subscribing to the listings entirely: entering a folder with many
+  // files then neither recomputes the diff nor re-renders App on every load.
+  const leftEntriesForDiff = useSessionStore((s) =>
+    dirCompare ? activeTabOf(s.panels.left)?.entries : undefined,
   );
-  const rightEntriesForDiff = useSessionStore(
-    (s) => activeTabOf(s.panels.right)?.entries,
+  const rightEntriesForDiff = useSessionStore((s) =>
+    dirCompare ? activeTabOf(s.panels.right)?.entries : undefined,
   );
   const dirDiff = useMemo(() => {
-    if (!leftEntriesForDiff || !rightEntriesForDiff) {
+    if (!dirCompare || !leftEntriesForDiff || !rightEntriesForDiff) {
       return null;
     }
     return computeDirDiff(leftEntriesForDiff, rightEntriesForDiff);
-  }, [leftEntriesForDiff, rightEntriesForDiff]);
+  }, [dirCompare, leftEntriesForDiff, rightEntriesForDiff]);
 
   const leftDiffMap = useMemo(() => {
     if (!dirCompare || !dirDiff) {

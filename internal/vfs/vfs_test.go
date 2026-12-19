@@ -361,3 +361,19 @@ func TestStatVirtual(t *testing.T) {
 		t.Error("Exists(nope) = true")
 	}
 }
+
+func TestSortEntriesNatural(t *testing.T) {
+	entries := []Entry{
+		{Name: "file10.txt"},
+		{Name: "file2.txt"},
+		{Name: "File1.txt"},
+		{Name: "dir10", IsDir: true},
+		{Name: "dir2", IsDir: true},
+	}
+	sortEntries(entries)
+	got := strings.Join(listNames(entries), ",")
+	want := "dir2,dir10,File1.txt,file2.txt,file10.txt"
+	if got != want {
+		t.Errorf("sortEntries order = %q, want %q", got, want)
+	}
+}

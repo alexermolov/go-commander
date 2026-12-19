@@ -353,50 +353,67 @@ export function computeDirDiff(left: Entry[], right: Entry[]): DirDiff {
   return diff;
 }
 
-// Collators are cached per language so the O(n·log n) sort only pays the
-// Intl construction cost once instead of on every comparison. "numeric" matches
-// the numeric-aware comparison used for file names ("file2" before "file10").
-const collators: Partial<Record<Language, { base: Intl.Collator; numeric: Intl.Collator }>> = {};
-
-function collatorsFor(lang: Language): { base: Intl.Collator; numeric: Intl.Collator } {
-  let entry = collators[lang];
-  if (!entry) {
-    const locale = getLocale(lang);
-    entry = {
-      base: new Intl.Collator(locale, { sensitivity: 'base' }),
-      numeric: new Intl.Collator(locale, { sensitivity: 'base', numeric: true }),
-    };
-    collators[lang] = entry;
-  }
-  return entry;
+function cmpText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-// sortEntries sorts by key, keeping directories first.
+// reverseNameGroups turns a listing that the backend already returned in
+// directories-first, name-ascending order into directories-first,
+// name-descending order without re-sorting the whole directory.
+function reverseNameGroups<T extends { isDir: boolean }>(entries: T[]): T[] {
+  const out = entries.slice();
+  let split = 0;
+  while (split < out.length && out[split].isDir) {
+    split++;
+  }
+  reverseRange(out, 0, split);
+  reverseRange(out, split, out.length);
+  return out;
+}
+
+function reverseRange<T>(arr: T[], start: number, end: number): void {
+  for (let i = start, j = end - 1; i < j; i++, j--) {
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+}
+
+// sortEntries orders a listing by key, keeping directories first.
+//
+// The backend returns every listing already in directories-first, natural
+// (numeric-aware) name-ascending order, so the default sort trusts that order
+// instead of re-sorting the whole directory on the main thread. Re-sorting
+// large listings with an Intl.Collator used to cost hundreds of milliseconds
+// and made entering a folder with many files stutter.
+//
+// The remaining keys sort a copy and fall back to a plain name comparison on
+// ties (cheap) rather than a per-comparison collator.
 export function sortEntries<T extends { isDir: boolean; name: string; ext: string; size: number; modTime: number }>(
   entries: T[],
   key: 'name' | 'ext' | 'size' | 'date',
   dir: 1 | -1,
 ): T[] {
-  const { base, numeric } = collatorsFor(getLanguage());
-  const cmp = (a: T, b: T): number => {
+  if (key === 'name') {
+    return dir === 1 ? entries : reverseNameGroups(entries);
+  }
+  const sorted = [...entries];
+  sorted.sort((a, b) => {
     if (a.isDir !== b.isDir) {
       return a.isDir ? -1 : 1;
     }
     let r = 0;
-    switch (key) {
-      case 'ext':
-        r = base.compare(a.ext, b.ext) || numeric.compare(a.name, b.name);
-        break;
-      case 'size':
-        r = a.size - b.size || base.compare(a.name, b.name);
-        break;
-      case 'date':
-        r = a.modTime - b.modTime || base.compare(a.name, b.name);
-        break;
-      default:
-        r = numeric.compare(a.name, b.name);
+    if (key === 'ext') {
+      r = cmpText(a.ext, b.ext);
+    } else if (key === 'size') {
+      r = a.size - b.size;
+    } else {
+      r = a.modTime - b.modTime;
+    }
+    if (r === 0) {
+      r = cmpText(a.name, b.name);
     }
     return r * dir;
-  };
-  return [...entries].sort(cmp);
+  });
+  return sorted;
 }

@@ -128,18 +128,25 @@ export default function Panel({
   // Keep the selection Set stable across cursor-only re-renders so the
   // memoized rows in FileTable receive the same `selected` reference.
   const selectedSet = useMemo(() => new Set(tab.selected), [tab.selected]);
-  // The footer counts and the selection size scan every entry. Memoize them on
-  // the listing (not the cursor) so arrow-key navigation, which re-renders this
-  // panel, does not re-walk a large directory on each keystroke.
-  const files = useMemo(() => tab.entries.filter((e) => !e.isDir).length, [tab.entries]);
-  const dirs = useMemo(() => tab.entries.filter((e) => e.isDir).length, [tab.entries]);
-  const selSize = useMemo(
-    () =>
-      tab.entries
-        .filter((e) => selectedSet.has(e.name) && !e.isDir)
-        .reduce((acc, e) => acc + e.size, 0),
-    [tab.entries, selectedSet],
-  );
+  // The footer counts and the selection size scan every entry. Fold them into a
+  // single pass memoized on the listing (not the cursor), so arrow-key
+  // navigation does not re-walk a large directory on each keystroke.
+  const { files, dirs, selSize } = useMemo(() => {
+    let fileCount = 0;
+    let dirCount = 0;
+    let size = 0;
+    for (const e of tab.entries) {
+      if (e.isDir) {
+        dirCount++;
+      } else {
+        fileCount++;
+        if (selectedSet.has(e.name)) {
+          size += e.size;
+        }
+      }
+    }
+    return { files: fileCount, dirs: dirCount, selSize: size };
+  }, [tab.entries, selectedSet]);
 
   return (
     <section

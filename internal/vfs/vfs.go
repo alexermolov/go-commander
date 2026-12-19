@@ -258,14 +258,69 @@ func entryFrom(name string, info fs.FileInfo, real bool, fullPath string) Entry 
 	return e
 }
 
+// sortEntries orders a listing directories-first and then by natural,
+// case-insensitive name order ("file2" before "file10"). The frontend relies
+// on this order for its default sort instead of re-sorting large directories
+// on the main thread, so it must produce numeric-aware ordering here.
+//
+// Each name is reduced to a comparable natural key once and the entries are
+// then ordered with plain string comparisons, which keeps the sort cheap even
+// for very large directories.
 func sortEntries(entries []Entry) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.IsDir != b.IsDir {
-			return a.IsDir
+	type keyedEntry struct {
+		entry Entry
+		key   string
+	}
+	keyed := make([]keyedEntry, len(entries))
+	for i, e := range entries {
+		keyed[i] = keyedEntry{entry: e, key: naturalKey(e.Name)}
+	}
+	sort.SliceStable(keyed, func(i, j int) bool {
+		a, b := keyed[i], keyed[j]
+		if a.entry.IsDir != b.entry.IsDir {
+			return a.entry.IsDir
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		return a.key < b.key
 	})
+	for i := range keyed {
+		entries[i] = keyed[i].entry
+	}
+}
+
+// naturalNumberWidth is the zero-pad width for digit runs in naturalKey. It
+// bounds the largest run compared numerically; names never carry 20-digit
+// numbers, and longer runs still order sensibly (they are just not padded).
+const naturalNumberWidth = 20
+
+// naturalKey lowercases a name and zero-pads every digit run so that a plain
+// byte-wise string comparison of two keys reproduces natural numeric order
+// ("file2" < "file10"). It is the key behind sortEntries.
+func naturalKey(name string) string {
+	lower := strings.ToLower(name)
+	var b strings.Builder
+	b.Grow(len(lower) + 8)
+	for i := 0; i < len(lower); {
+		c := lower[i]
+		if c < '0' || c > '9' {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		j := i
+		for j < len(lower) && lower[j] >= '0' && lower[j] <= '9' {
+			j++
+		}
+		digits := strings.TrimLeft(lower[i:j], "0")
+		if digits == "" {
+			digits = "0"
+		}
+		if len(digits) < naturalNumberWidth {
+			b.WriteString(strings.Repeat("0", naturalNumberWidth-len(digits)))
+		}
+		b.WriteString(digits)
+		i = j
+	}
+	return b.String()
 }
 
 // OpenFile opens a real file, a file inside an archive (nested archives
