@@ -21,6 +21,7 @@ import {
 import { CommandPalette } from "./components/CommandPalette";
 import { PasswordDialog } from "./components/dialogs";
 import OpsQueue from "./components/OpsQueue";
+import { useShallow } from "zustand/react/shallow";
 import { useDialogsStore } from "./store/dialogsStore";
 import { onOpFinished } from "./store/opsStore";
 import { useOverlayOpen, useUiStore } from "./store/uiStore";
@@ -46,7 +47,7 @@ import {
   parentOf,
   computeDirDiff,
 } from "./utils";
-import { activeTabOf, buildPanel, rowsFor } from "./lib/panelState";
+import { activeTabOf, buildPanel, rowsFor, rowsForTab } from "./lib/panelState";
 import { cursorRowClientPoint } from "./lib/dom";
 import { buildCommands } from "./lib/commands";
 import { useGlobalKeys } from "./hooks/useGlobalKeys";
@@ -73,7 +74,9 @@ export default function App() {
   const tab = activeTabOf(panels[side])!;
   const drives = useWorkspaceStore((s) => s.drives);
   // Overlays, menus and the path-edit signal live in the ui store; App only
-  // reads them for rendering and uses the store's open/close actions.
+  // reads them for rendering and uses the store's open/close actions. Selecting
+  // just these fields (and reading the stable actions via getState) keeps App
+  // from re-rendering on unrelated ui-store changes.
   const {
     viewer,
     diff,
@@ -83,6 +86,19 @@ export default function App() {
     finderFocus,
     drivesMenu,
     pathEditTick,
+  } = useUiStore(
+    useShallow((s) => ({
+      viewer: s.viewer,
+      diff: s.diff,
+      dirCompare: s.dirCompare,
+      commandOpen: s.commandOpen,
+      finderOpen: s.finderOpen,
+      finderFocus: s.finderFocus,
+      drivesMenu: s.drivesMenu,
+      pathEditTick: s.pathEditTick,
+    })),
+  );
+  const {
     openCommands,
     openFinder,
     openDrivesMenu,
@@ -92,7 +108,7 @@ export default function App() {
     closeFinder,
     closeDrivesMenu,
     bumpFinderFocus,
-  } = useUiStore();
+  } = useUiStore.getState();
   // User preferences (theme, new-item highlight) live in the settings store.
   const highlightNew = useSettingsStore((s) => s.highlightNew);
   const newItemHours = useSettingsStore((s) => s.newItemHours);
@@ -552,11 +568,23 @@ export default function App() {
 
   // ------------------------------------------------------------- rendering
 
-  const leftRows = useMemo(() => rowsFor(panels.left), [panels.left]);
-  const rightRows = useMemo(() => rowsFor(panels.right), [panels.right]);
+  // Memoize rows on the fields that actually shape them (entries/filter/sort/
+  // path). The cursor lives in the same panel object but does not affect the
+  // rows, so keying on it keeps arrow-key navigation from re-sorting the whole
+  // directory on every move.
+  const leftTab = activeTabOf(panels.left);
+  const rightTab = activeTabOf(panels.right);
+  const leftRows = useMemo(
+    () => rowsForTab(leftTab),
+    [leftTab?.entries, leftTab?.filter, leftTab?.sort, leftTab?.path],
+  );
+  const rightRows = useMemo(
+    () => rowsForTab(rightTab),
+    [rightTab?.entries, rightTab?.filter, rightTab?.sort, rightTab?.path],
+  );
 
-  const leftEntriesForDiff = activeTabOf(panels.left)?.entries;
-  const rightEntriesForDiff = activeTabOf(panels.right)?.entries;
+  const leftEntriesForDiff = leftTab?.entries;
+  const rightEntriesForDiff = rightTab?.entries;
   const dirDiff = useMemo(() => {
     if (!leftEntriesForDiff || !rightEntriesForDiff) {
       return null;

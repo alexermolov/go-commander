@@ -83,13 +83,11 @@ export function updateTabIn(
   };
 }
 
-// rowsFor derives the table rows for a panel: filtered entries, sorted, with a
-// synthetic ".." parent row prepended when the location has a parent.
-export function rowsFor(panel: PanelState | undefined): Row[] {
-  if (!panel) {
-    return [];
-  }
-  const tab = panel.tabs[panel.active];
+// rowsForTab derives the table rows for a single tab: filtered entries, sorted,
+// with a synthetic ".." parent row prepended when the location has a parent.
+// It depends only on entries/filter/sort/path, not on the cursor, so callers can
+// memoize it on those fields and skip re-sorting on cursor moves.
+export function rowsForTab(tab: TabState | undefined): Row[] {
   if (!tab) {
     return [];
   }
@@ -103,6 +101,14 @@ export function rowsFor(panel: PanelState | undefined): Row[] {
     rows.unshift({ entry: null, parent: true });
   }
   return rows;
+}
+
+// rowsFor derives the table rows for a panel's active tab.
+export function rowsFor(panel: PanelState | undefined): Row[] {
+  if (!panel) {
+    return [];
+  }
+  return rowsForTab(panel.tabs[panel.active]);
 }
 
 export function activeTabOf(panel: PanelState | undefined): TabState | undefined {
