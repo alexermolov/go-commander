@@ -321,7 +321,11 @@ export function computeDirDiff(left: Entry[], right: Entry[]): DirDiff {
   for (const e of right) {
     rightMap.set(e.name, e);
   }
+  // Names of the left entries, so the right-only pass below is O(n) instead of
+  // scanning the whole left listing for every right entry (O(n*m)).
+  const leftNames = new Set<string>();
   for (const le of left) {
+    leftNames.add(le.name);
     const re = rightMap.get(le.name);
     if (!re) {
       diff.leftOnly.push(le.name);
@@ -342,7 +346,7 @@ export function computeDirDiff(left: Entry[], right: Entry[]): DirDiff {
     }
   }
   for (const re of right) {
-    if (!left.some((e) => e.name === re.name)) {
+    if (!leftNames.has(re.name)) {
       diff.rightOnly.push(re.name);
     }
   }

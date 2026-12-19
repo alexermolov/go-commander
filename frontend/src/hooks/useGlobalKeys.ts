@@ -172,7 +172,6 @@ export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
   }
 
   const tab = activeTabOf(o.panels[o.side]);
-  const rows = rowsFor(o.panels[o.side]);
   const ctrl = e.ctrlKey;
 
   if (ctrl && (e.key === 'p' || e.key === 'P')) {
@@ -325,12 +324,17 @@ export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
       e.preventDefault();
       a.setCursor(o.side, 0);
       return;
-    case 'End':
+    case 'End': {
       e.preventDefault();
+      // Derive the (sorted) rows only when a key actually needs them, so the
+      // common arrow-key path does not re-sort the directory on every press.
+      const rows = rowsFor(o.panels[o.side]);
       a.setCursor(o.side, rows.length - 1);
       return;
+    }
     case 'Enter': {
       e.preventDefault();
+      const rows = rowsFor(o.panels[o.side]);
       const row = rows[tab?.cursor ?? 0];
       if (row) {
         a.activateRow(o.side, row);
