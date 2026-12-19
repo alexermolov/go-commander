@@ -6,6 +6,7 @@
 //   C:\dir\pack.zip\
 
 import { getLanguage, getLocale } from './i18n';
+import type { Language } from './i18n';
 import type { DirDiff, Entry } from './types';
 
 const ARCHIVE_EXTS = [
@@ -241,18 +242,61 @@ export function formatSize(bytes: number): string {
   return `${v.toFixed(digits)}${units[u]}`;
 }
 
+// Date formatters are cached per language: formatDate runs once per visible
+// file row, so re-creating Intl.DateTimeFormat (and re-reading the language)
+// on every call would dominate rendering of large directories.
+const dateFormats: Partial<Record<Language, Intl.DateTimeFormat>> = {};
+
+function dateFormat(lang: Language): Intl.DateTimeFormat {
+  let fmt = dateFormats[lang];
+  if (!fmt) {
+    // hourCycle h23 avoids the "24:00" quirk some engines produce for
+    // hour12: false at midnight.
+    fmt = new Intl.DateTimeFormat(getLocale(lang), {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    dateFormats[lang] = fmt;
+  }
+  return fmt;
+}
+
 export function formatDate(ms: number): string {
   if (!ms) {
     return '';
   }
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const date =
-    getLanguage() === 'en'
-      ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`
-      : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
-  return `${date} ${time}`;
+  const lang = getLanguage();
+  let year = '';
+  let month = '';
+  let day = '';
+  let hour = '';
+  let minute = '';
+  for (const part of dateFormat(lang).formatToParts(new Date(ms))) {
+    switch (part.type) {
+      case 'year':
+        year = part.value;
+        break;
+      case 'month':
+        month = part.value;
+        break;
+      case 'day':
+        day = part.value;
+        break;
+      case 'hour':
+        hour = part.value;
+        break;
+      case 'minute':
+        minute = part.value;
+        break;
+    }
+  }
+  // Preserve the original layout: dotted for ru, slash-separated for en.
+  const date = lang === 'en' ? `${month}/${day}/${year}` : `${day}.${month}.${year}`;
+  return `${date} ${hour}:${minute}`;
 }
 
 export function formatCount(n: number): string {
@@ -305,31 +349,48 @@ export function computeDirDiff(left: Entry[], right: Entry[]): DirDiff {
   return diff;
 }
 
+// Collators are cached per language so the O(n·log n) sort only pays the
+// Intl construction cost once instead of on every comparison. "numeric" matches
+// the numeric-aware comparison used for file names ("file2" before "file10").
+const collators: Partial<Record<Language, { base: Intl.Collator; numeric: Intl.Collator }>> = {};
+
+function collatorsFor(lang: Language): { base: Intl.Collator; numeric: Intl.Collator } {
+  let entry = collators[lang];
+  if (!entry) {
+    const locale = getLocale(lang);
+    entry = {
+      base: new Intl.Collator(locale, { sensitivity: 'base' }),
+      numeric: new Intl.Collator(locale, { sensitivity: 'base', numeric: true }),
+    };
+    collators[lang] = entry;
+  }
+  return entry;
+}
+
 // sortEntries sorts by key, keeping directories first.
 export function sortEntries<T extends { isDir: boolean; name: string; ext: string; size: number; modTime: number }>(
   entries: T[],
   key: 'name' | 'ext' | 'size' | 'date',
   dir: 1 | -1,
 ): T[] {
+  const { base, numeric } = collatorsFor(getLanguage());
   const cmp = (a: T, b: T): number => {
     if (a.isDir !== b.isDir) {
       return a.isDir ? -1 : 1;
     }
-    const locale = getLocale(getLanguage());
     let r = 0;
     switch (key) {
       case 'ext':
-        r = a.ext.localeCompare(b.ext, locale, { sensitivity: 'base' }) ||
-          a.name.localeCompare(b.name, locale, { sensitivity: 'base', numeric: true });
+        r = base.compare(a.ext, b.ext) || numeric.compare(a.name, b.name);
         break;
       case 'size':
-        r = a.size - b.size || a.name.localeCompare(b.name, locale, { sensitivity: 'base' });
+        r = a.size - b.size || base.compare(a.name, b.name);
         break;
       case 'date':
-        r = a.modTime - b.modTime || a.name.localeCompare(b.name, locale, { sensitivity: 'base' });
+        r = a.modTime - b.modTime || base.compare(a.name, b.name);
         break;
       default:
-        r = a.name.localeCompare(b.name, locale, { sensitivity: 'base', numeric: true });
+        r = numeric.compare(a.name, b.name);
     }
     return r * dir;
   };

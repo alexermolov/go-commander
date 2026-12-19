@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   File as FileIcon,
   FileArchive,
@@ -28,6 +28,19 @@ export const COMMANDER_MIME = 'application/x-commander-paths';
 // Windows exposes R/H/S/A attributes in the Attr column. Elsewhere the column
 // falls back to the leading mode string, matching the previous behaviour.
 const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
+
+// Row geometry. `.file-row` is `height: 23px` with a global `box-sizing:
+// border-box`, and `.file-body` has `padding: 2px 0`, so a row's content top is
+// BODY_PAD + index * ROW_HEIGHT. These drive the windowing math below.
+const ROW_HEIGHT = 23;
+const BODY_PAD = 2;
+const OVERSCAN = 8;
+
+const isCommanderDrag = (e: React.DragEvent) =>
+  e.dataTransfer.types.includes(COMMANDER_MIME);
+
+const dropEffect = (e: React.DragEvent): 'copy' | 'move' =>
+  e.ctrlKey ? 'copy' : 'move';
 
 interface Props {
   rows: Row[];
@@ -148,6 +161,145 @@ function loadWidths(): { widths: Record<ColKey, number>; stored: boolean } {
   return { widths: { ...DEFAULT_WIDTHS }, stored: false };
 }
 
+// --------------------------------------------------------------- row (memo)
+
+interface FileRowProps {
+  row: Row;
+  index: number;
+  dir: string;
+  widths: Record<ColKey, number>;
+  isCursor: boolean;
+  isSelected: boolean;
+  isDropTarget: boolean;
+  diffStatus?: string;
+  isNew: boolean;
+  t: ReturnType<typeof useI18n>['t'];
+  onCursor: (index: number) => void;
+  onActivate: (row: Row) => void;
+  onToggleSelect: (name: string) => void;
+  onContextMenu?: (row: Row, e: React.MouseEvent) => void;
+  onRowDragStart?: (row: Row, e: React.DragEvent) => void;
+  onDropRow?: (row: Row | null, e: React.DragEvent) => void;
+  setDropIndex: React.Dispatch<React.SetStateAction<number | null>>;
+  setBodyDrop: React.Dispatch<React.SetStateAction<boolean>>;
+  resetDrop: () => void;
+}
+
+// FileRow is memoized so that, as the cursor moves or the list scrolls, only the
+// rows whose props actually changed re-render instead of every visible row.
+const FileRow = memo(function FileRow({
+  row,
+  index,
+  dir,
+  widths,
+  isCursor,
+  isSelected,
+  isDropTarget,
+  diffStatus,
+  isNew,
+  t,
+  onCursor,
+  onActivate,
+  onToggleSelect,
+  onContextMenu,
+  onRowDragStart,
+  onDropRow,
+  setDropIndex,
+  setBodyDrop,
+  resetDrop,
+}: FileRowProps) {
+  const entry = row.entry;
+  const classes = ['file-row'];
+  if (isCursor) classes.push('cursor');
+  if (isSelected) classes.push('selected');
+  if (isDropTarget) classes.push('drop-target');
+  if (diffStatus) classes.push(`diff-${diffStatus}`);
+  if (isNew) classes.push('new-item');
+
+  return (
+    <div
+      data-row-index={index}
+      data-entry-path={row.parent ? undefined : joinPath(dir, entry!.name)}
+      data-entry-dir={row.parent ? undefined : entry!.isDir ? '1' : '0'}
+      className={classes.join(' ')}
+      draggable={!row.parent && Boolean(entry)}
+      onDragStart={(e) => {
+        if (entry) {
+          onRowDragStart?.(row, e);
+        }
+      }}
+      onDragOver={(e) => {
+        if (!isCommanderDrag(e)) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = dropEffect(e);
+        setDropIndex(index);
+        setBodyDrop(false);
+      }}
+      onDragLeave={() => {
+        setDropIndex((prev) => (prev === index ? null : prev));
+      }}
+      onDrop={(e) => {
+        if (!isCommanderDrag(e)) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        resetDrop();
+        onDropRow?.(row, e);
+      }}
+      onMouseDown={(e) => {
+        onCursor(index);
+        if (e.ctrlKey && entry) {
+          onToggleSelect(entry.name);
+        }
+      }}
+      onContextMenu={(e) => {
+        if (!entry) {
+          return;
+        }
+        e.preventDefault();
+        onCursor(index);
+        onContextMenu?.(row, e);
+      }}
+      onDoubleClick={() => onActivate(row)}
+    >
+      <span className="col col-name" style={{ width: widths.name }}>
+        {row.parent ? <FolderUp size={15} className="icon icon-up" /> : <FileGlyph entry={entry!} />}
+        <span className="name-text">{row.parent ? '..' : entry!.name}</span>
+      </span>
+      <span className="col col-ext" style={{ width: widths.ext }}>
+        {row.parent || entry!.isDir ? '' : entry!.ext}
+      </span>
+      <span className="col col-size" style={{ width: widths.size }}>
+        {row.parent ? '' : entry!.isDir ? t('file.dirPlaceholder') : formatSize(entry!.size)}
+      </span>
+      <span className="col col-date" style={{ width: widths.date }}>
+        {row.parent ? '' : formatDate(entry!.modTime)}
+      </span>
+      <span
+        className="col col-attr"
+        style={{ width: widths.attrs }}
+        title={
+          !row.parent && entry!.real && IS_WINDOWS && entry!.attrs
+            ? t('file.attrLegend')
+            : undefined
+        }
+      >
+        {row.parent
+          ? ''
+          : entry!.real
+            ? entry!.attrs || (IS_WINDOWS ? '' : entry!.mode.slice(0, 10))
+            : entry!.mode.slice(0, 10)}
+      </span>
+    </div>
+  );
+});
+
+// --------------------------------------------------------------- table
+
 export default function FileTable({
   rows,
   dir,
@@ -178,6 +330,11 @@ export default function FileTable({
     storedRef.current = stored;
     return initial;
   });
+
+  // Windowing: render only the rows intersecting the viewport (plus overscan).
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const rafRef = useRef(0);
 
   // On first run, stretch the name column so the table fills the panel.
   useEffect(() => {
@@ -227,24 +384,88 @@ export default function FileTable({
     window.addEventListener('mouseup', onUp);
   };
 
+  // Track the scroll container's size so the window length matches the viewport.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) {
+      return;
+    }
+    const update = () => setViewportHeight(body.clientHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
+
+  const onScroll = () => {
+    const body = bodyRef.current;
+    if (!body || rafRef.current) {
+      return;
+    }
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      setScrollTop(body.scrollTop);
+    });
+  };
+
+  useEffect(
+    () => () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+      }
+    },
+    [],
+  );
+
+  // Keep the cursor row in view. Replaces the former scrollIntoView lookup: the
+  // cursor row may not be rendered yet when the window has not caught up.
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) {
       return;
     }
-    const el = body.querySelector<HTMLElement>(`[data-row-index="${cursor}"]`);
-    el?.scrollIntoView({ block: 'nearest' });
+    const rowTop = BODY_PAD + cursor * ROW_HEIGHT;
+    const rowBottom = rowTop + ROW_HEIGHT;
+    const viewTop = body.scrollTop;
+    const viewBottom = viewTop + body.clientHeight;
+    let next: number | null = null;
+    if (rowTop < viewTop) {
+      next = Math.max(0, rowTop - BODY_PAD);
+    } else if (rowBottom > viewBottom) {
+      next = rowBottom - body.clientHeight;
+    }
+    if (next !== null) {
+      body.scrollTop = next;
+      // Mirror the change into state immediately so the window renders the
+      // cursor row without waiting for the async scroll event to catch up.
+      setScrollTop(next);
+    }
   }, [cursor, rows.length]);
 
-  const isCommanderDrag = (e: React.DragEvent) =>
-    e.dataTransfer.types.includes(COMMANDER_MIME);
+  const total = rows.length;
+  // Clamp the scroll offset to the current content height so a stale offset
+  // (e.g. after switching from a scrolled large folder to a small one) never
+  // yields an empty window before the cursor effect resets the scroll.
+  const contentHeight = total * ROW_HEIGHT + BODY_PAD * 2;
+  const maxScroll = Math.max(0, contentHeight - (viewportHeight || 0));
+  const effScroll = Math.min(scrollTop, maxScroll);
+  const first = Math.max(0, Math.floor((effScroll - BODY_PAD) / ROW_HEIGHT) - OVERSCAN);
+  const last = Math.min(
+    total,
+    Math.ceil((effScroll + (viewportHeight || 0)) / ROW_HEIGHT) + OVERSCAN + 1,
+  );
+  const topSpacer = first * ROW_HEIGHT;
+  const bottomSpacer = Math.max(0, (total - last) * ROW_HEIGHT);
 
-  const dropEffect = (e: React.DragEvent): 'copy' | 'move' => (e.ctrlKey ? 'copy' : 'move');
+  // Single timestamp for the "new item" check instead of one per row.
+  const now = Date.now();
+  const newCutoff =
+    highlightNew && (newItemHours || 0) > 0 ? now - (newItemHours || 0) * 3600 * 1000 : 0;
 
-  const resetDrop = () => {
+  const resetDrop = useCallback(() => {
     setDropIndex(null);
     setBodyDrop(false);
-  };
+  }, []);
 
   return (
     <div className="file-table" ref={tableRef}>
@@ -281,6 +502,7 @@ export default function FileTable({
       <div
         className={`file-body${bodyDrop ? ' drop-target' : ''}`}
         ref={bodyRef}
+        onScroll={onScroll}
         onDragOver={(e) => {
           if (!isCommanderDrag(e)) {
             return;
@@ -306,102 +528,38 @@ export default function FileTable({
       >
         {error ? <div className="file-error">{error}</div> : null}
         {!error && rows.length === 0 && !loading ? <div className="file-empty">{t('file.empty')}</div> : null}
-        {rows.map((row, index) => {
-          const entry = row.entry;
-          const isCursor = index === cursor;
-          const isSelected = entry ? selected.has(entry.name) : false;
-          const classes = ['file-row'];
-          if (isCursor) classes.push('cursor');
-          if (isSelected) classes.push('selected');
-          if (dropIndex === index) classes.push('drop-target');
-          const diffStatus = entry && diffMap ? diffMap[entry.name] : undefined;
-          if (diffStatus) classes.push(`diff-${diffStatus}`);
-          const isNew = entry && highlightNew && (newItemHours || 0) > 0
-            ? entry.modTime >= Date.now() - (newItemHours || 0) * 3600 * 1000
-            : false;
-          if (isNew) classes.push('new-item');
+        {topSpacer > 0 ? <div style={{ height: topSpacer }} aria-hidden /> : null}
+        {rows.slice(first, last).map((row, offset) => {
+          const index = first + offset;
+          const isNew = Boolean(
+            newCutoff && row.entry && row.entry.modTime >= newCutoff,
+          );
           return (
-            <div
-              key={row.parent ? '..' : entry!.name}
-              data-row-index={index}
-              data-entry-path={row.parent ? undefined : joinPath(dir, entry!.name)}
-              data-entry-dir={row.parent ? undefined : entry!.isDir ? '1' : '0'}
-              className={classes.join(' ')}
-              draggable={!row.parent && Boolean(entry)}
-              onDragStart={(e) => {
-                if (entry) {
-                  onRowDragStart?.(row, e);
-                }
-              }}
-              onDragOver={(e) => {
-                if (!isCommanderDrag(e)) {
-                  return;
-                }
-                e.preventDefault();
-                e.stopPropagation();
-                e.dataTransfer.dropEffect = dropEffect(e);
-                setDropIndex(index);
-                setBodyDrop(false);
-              }}
-              onDragLeave={() => {
-                setDropIndex((prev) => (prev === index ? null : prev));
-              }}
-              onDrop={(e) => {
-                if (!isCommanderDrag(e)) {
-                  return;
-                }
-                e.preventDefault();
-                e.stopPropagation();
-                resetDrop();
-                onDropRow?.(row, e);
-              }}
-              onMouseDown={(e) => {
-                onCursor(index);
-                if (e.ctrlKey && entry) {
-                  onToggleSelect(entry.name);
-                }
-              }}
-              onContextMenu={(e) => {
-                if (!entry) {
-                  return;
-                }
-                e.preventDefault();
-                onCursor(index);
-                onContextMenu?.(row, e);
-              }}
-              onDoubleClick={() => onActivate(row)}
-            >
-              <span className="col col-name" style={{ width: widths.name }}>
-                {row.parent ? <FolderUp size={15} className="icon icon-up" /> : <FileGlyph entry={entry!} />}
-                <span className="name-text">{row.parent ? '..' : entry!.name}</span>
-              </span>
-              <span className="col col-ext" style={{ width: widths.ext }}>
-                {row.parent || entry!.isDir ? '' : entry!.ext}
-              </span>
-              <span className="col col-size" style={{ width: widths.size }}>
-                {row.parent ? '' : entry!.isDir ? t('file.dirPlaceholder') : formatSize(entry!.size)}
-              </span>
-              <span className="col col-date" style={{ width: widths.date }}>
-                {row.parent ? '' : formatDate(entry!.modTime)}
-              </span>
-              <span
-                className="col col-attr"
-                style={{ width: widths.attrs }}
-                title={
-                  !row.parent && entry!.real && IS_WINDOWS && entry!.attrs
-                    ? t('file.attrLegend')
-                    : undefined
-                }
-              >
-                {row.parent
-                  ? ''
-                  : entry!.real
-                    ? entry!.attrs || (IS_WINDOWS ? '' : entry!.mode.slice(0, 10))
-                    : entry!.mode.slice(0, 10)}
-              </span>
-            </div>
+            <FileRow
+              key={row.parent ? '..' : row.entry!.name}
+              row={row}
+              index={index}
+              dir={dir}
+              widths={widths}
+              isCursor={index === cursor}
+              isSelected={row.entry ? selected.has(row.entry.name) : false}
+              isDropTarget={dropIndex === index}
+              diffStatus={row.entry && diffMap ? diffMap[row.entry.name] : undefined}
+              isNew={isNew}
+              t={t}
+              onCursor={onCursor}
+              onActivate={onActivate}
+              onToggleSelect={onToggleSelect}
+              onContextMenu={onContextMenu}
+              onRowDragStart={onRowDragStart}
+              onDropRow={onDropRow}
+              setDropIndex={setDropIndex}
+              setBodyDrop={setBodyDrop}
+              resetDrop={resetDrop}
+            />
           );
         })}
+        {bottomSpacer > 0 ? <div style={{ height: bottomSpacer }} aria-hidden /> : null}
       </div>
     </div>
   );
