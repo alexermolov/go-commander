@@ -14,9 +14,10 @@ import { activeTabOf } from '../lib/panelState';
 import { pathKey } from '../utils';
 
 export function useFsWatch(): void {
-  const panels = useSessionStore((s) => s.panels);
-  const left = activeTabOf(panels.left)?.path ?? '';
-  const right = activeTabOf(panels.right)?.path ?? '';
+  // Subscribe to just the two paths (strings) instead of the whole panels
+  // object, so cursor/selection changes do not re-render App.
+  const left = useSessionStore((s) => activeTabOf(s.panels.left)?.path ?? '');
+  const right = useSessionStore((s) => activeTabOf(s.panels.right)?.path ?? '');
 
   useEffect(() => {
     if (!isWails()) {

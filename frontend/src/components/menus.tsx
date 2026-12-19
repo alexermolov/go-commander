@@ -3,6 +3,9 @@ import { Bookmark, Globe, HardDrive, Plus, Smartphone, Trash2, X } from 'lucide-
 import type { Bookmark as BookmarkType, Drive } from '../types';
 import { useI18n } from '../i18n';
 import { formatSize, uid } from '../utils';
+import { useToastsStore, type ToastItem } from '../store/toastsStore';
+
+export type { ToastItem };
 
 // ------------------------------------------------------------- Bookmarks (Ctrl+D)
 
@@ -301,34 +304,17 @@ export function DrivesMenu({ drives, onPick, onAddNetwork, onClose }: DrivesProp
 
 // ------------------------------------------------------------------ Toasts
 
-export interface ToastItem {
-  id: number;
-  text: string;
-  kind: 'info' | 'error';
-}
-
-export function Toasts({ items }: { items: ToastItem[] }) {
+// Toasts subscribes to the toast store itself, so App (and everything it
+// renders) is not re-rendered when a toast appears or expires.
+export function Toasts() {
+  const items = useToastsStore((s) => s.items);
   return (
     <div className="toasts">
-      {items.map((t) => (
-        <div key={t.id} className={`toast ${t.kind === 'error' ? 'toast-error' : ''}`}>
-          {t.text}
+      {items.map((item: ToastItem) => (
+        <div key={item.id} className={`toast ${item.kind === 'error' ? 'toast-error' : ''}`}>
+          {item.text}
         </div>
       ))}
     </div>
   );
-}
-
-// Small hook helper used by App for toast lifecycle.
-export function useToastState(): [ToastItem[], (text: string, kind?: 'info' | 'error') => void] {
-  const [items, setItems] = useState<ToastItem[]>([]);
-  const counter = useRef(0);
-  const push = (text: string, kind: 'info' | 'error' = 'info') => {
-    const id = ++counter.current;
-    setItems((prev) => [...prev, { id, text, kind }]);
-    setTimeout(() => {
-      setItems((prev) => prev.filter((t) => t.id !== id));
-    }, kind === 'error' ? 6000 : 3000);
-  };
-  return [items, push];
 }

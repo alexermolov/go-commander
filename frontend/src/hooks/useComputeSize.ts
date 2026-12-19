@@ -20,10 +20,12 @@ export interface SizeCalculator {
 }
 
 export function useComputeSize({ addToast }: ComputeSizeOptions): SizeCalculator {
-  const panels = useSessionStore((s) => s.panels);
   const mutate = useSessionStore((s) => s.mutate);
   const computeSize = useCallback(
     (s: Side, allSelected: boolean) => {
+      // Read the panels imperatively so this hook does not re-render App when
+      // the session changes.
+      const panels = useSessionStore.getState().panels;
       const t = activeTabOf(panels[s]);
       if (!t) {
         return;
@@ -58,7 +60,7 @@ export function useComputeSize({ addToast }: ComputeSizeOptions): SizeCalculator
           addToast(String(e), 'error');
         });
     },
-    [mutate, panels, addToast],
+    [mutate, addToast],
   );
 
   return { computeSize };

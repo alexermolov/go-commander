@@ -16,12 +16,12 @@ import {
   BookmarksMenu,
   DrivesMenu,
   Toasts,
-  useToastState,
 } from "./components/menus";
 import { CommandPalette } from "./components/CommandPalette";
 import { PasswordDialog } from "./components/dialogs";
 import OpsQueue from "./components/OpsQueue";
 import { useShallow } from "zustand/react/shallow";
+import { addToast } from "./store/toastsStore";
 import { useDialogsStore } from "./store/dialogsStore";
 import { onOpFinished } from "./store/opsStore";
 import { useOverlayOpen, useUiStore } from "./store/uiStore";
@@ -47,7 +47,7 @@ import {
   parentOf,
   computeDirDiff,
 } from "./utils";
-import { activeTabOf, buildPanel, rowsFor, rowsForTab } from "./lib/panelState";
+import { activeTabOf, buildPanel, rowsFor } from "./lib/panelState";
 import { cursorRowClientPoint } from "./lib/dom";
 import { buildCommands } from "./lib/commands";
 import { useGlobalKeys } from "./hooks/useGlobalKeys";
@@ -65,13 +65,18 @@ import { pickDefaultDrive, sanitizeSessionTabs } from "./lib/startup";
 // --------------------------------------------------------------------- app
 
 export default function App() {
-  const panels = useSessionStore((s) => s.panels);
   const side = useSessionStore((s) => s.side);
   // Navigation actions are stable references defined once in the store, so
   // reading them from the current state avoids subscribing to them.
   const { setPanels, mutate, moveCursor, load, goTo, refreshBoth, revealFile } =
     useSessionStore.getState();
-  const tab = activeTabOf(panels[side])!;
+  // Only the active tab's path is needed at App level (finder root, bookmarks,
+  // command hints). Selecting the string keeps App from re-rendering on every
+  // cursor move, selection change or filter keystroke — those live in the
+  // per-panel subscriptions of PanelColumn.
+  const activePath = useSessionStore(
+    (s) => activeTabOf(s.panels[s.side])?.path ?? "",
+  );
   const drives = useWorkspaceStore((s) => s.drives);
   // Overlays, menus and the path-edit signal live in the ui store; App only
   // reads them for rendering and uses the store's open/close actions. Selecting
@@ -116,7 +121,6 @@ export default function App() {
   const passwordPrompt = useDialogsStore((s) => s.passwordPrompt);
   const submitPassword = useDialogsStore((s) => s.submitPassword);
   const cancelPassword = useDialogsStore((s) => s.cancelPassword);
-  const [toasts, addToast] = useToastState();
   const { t, lang, setLang } = useI18n();
   const theme = useSettingsStore((s) => s.theme);
 
@@ -128,12 +132,11 @@ export default function App() {
     addBookmark,
     removeBookmark,
     addCurrent,
-  } = useBookmarks({ addToast, t, currentPath: tab.path });
+  } = useBookmarks({ addToast, t, currentPath: activePath });
 
   const {
     terminalOpen,
     terminalTick,
-    cursorDir,
     closeTerminal,
     toggleTerminal,
     terminalHere,
@@ -338,7 +341,7 @@ export default function App() {
 
   const activateRow = useCallback(
     (s: Side, row: Row) => {
-      const t = activeTabOf(panels[s]);
+      const t = activeTabOf(useSessionStore.getState().panels[s]);
       if (!t) {
         return;
       }
@@ -365,15 +368,27 @@ export default function App() {
         }
       });
     },
-    [addToast, load, panels],
+    [addToast, load],
   );
 
+  // Search roots for the finder are derived from the active tab's selection
+  // only when the finder opens. The finder is modal, so the selection cannot
+  // change while it is open; reading the store imperatively avoids App holding
+  // a subscription to the selection (which would re-render on every Ctrl+click).
   const selectedDirPaths = useMemo(() => {
+    if (!finderOpen) {
+      return [];
+    }
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
+    if (!tab) {
+      return [];
+    }
     return tab.selected
       .map((name) => tab.entries.find((e) => e.name === name))
       .filter((e) => e?.isDir)
       .map((e) => joinPath(tab.path, e!.name));
-  }, [tab.selected, tab.entries, tab.path]);
+  }, [finderOpen]);
 
   const openViewer = useCallback(
     (edit: boolean) => {
@@ -449,7 +464,7 @@ export default function App() {
   const openRowContextMenu = useCallback(
     (s: Side, row: Row, e: React.MouseEvent) => {
       const entry = row.entry;
-      const t = activeTabOf(panels[s]);
+      const t = activeTabOf(useSessionStore.getState().panels[s]);
       if (!entry || !t) {
         return;
       }
@@ -461,7 +476,7 @@ export default function App() {
         Math.round(e.clientY * dpr),
       );
     },
-    [invokeContextMenu, panels],
+    [invokeContextMenu],
   );
 
   // openCursorContextMenu opens the context menu for the focused row (keyboard).
@@ -470,9 +485,11 @@ export default function App() {
     if (!cur) {
       return;
     }
-    const point = cursorRowClientPoint(side, tab.cursor);
+    const st = useSessionStore.getState();
+    const cursor = activeTabOf(st.panels[st.side])?.cursor ?? 0;
+    const point = cursorRowClientPoint(st.side, cursor);
     void invokeContextMenu(cur.path, point.x, point.y);
-  }, [cursorEntry, invokeContextMenu, side, tab.cursor]);
+  }, [cursorEntry, invokeContextMenu]);
 
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
@@ -487,6 +504,7 @@ export default function App() {
 
   const toggleSelectAtCursor = useCallback(
     (s: Side, advance = true) => {
+      const panels = useSessionStore.getState().panels;
       const rows = rowsFor(panels[s]);
       const t = activeTabOf(panels[s]);
       if (!t) {
@@ -500,7 +518,7 @@ export default function App() {
         }
       }
     },
-    [moveCursor, panels, toggleSelect],
+    [moveCursor, toggleSelect],
   );
 
   const selectAll = useCallback(
@@ -568,23 +586,16 @@ export default function App() {
 
   // ------------------------------------------------------------- rendering
 
-  // Memoize rows on the fields that actually shape them (entries/filter/sort/
-  // path). The cursor lives in the same panel object but does not affect the
-  // rows, so keying on it keeps arrow-key navigation from re-sorting the whole
-  // directory on every move.
-  const leftTab = activeTabOf(panels.left);
-  const rightTab = activeTabOf(panels.right);
-  const leftRows = useMemo(
-    () => rowsForTab(leftTab),
-    [leftTab?.entries, leftTab?.filter, leftTab?.sort, leftTab?.path],
+  // Directory-compare overlays only need the two listings. Selecting the
+  // entries arrays (stable between directory loads) keeps the diff maps from
+  // recomputing — and App from re-rendering — on cursor moves or filter
+  // keystrokes. The table rows themselves are derived inside each PanelColumn.
+  const leftEntriesForDiff = useSessionStore(
+    (s) => activeTabOf(s.panels.left)?.entries,
   );
-  const rightRows = useMemo(
-    () => rowsForTab(rightTab),
-    [rightTab?.entries, rightTab?.filter, rightTab?.sort, rightTab?.path],
+  const rightEntriesForDiff = useSessionStore(
+    (s) => activeTabOf(s.panels.right)?.entries,
   );
-
-  const leftEntriesForDiff = leftTab?.entries;
-  const rightEntriesForDiff = rightTab?.entries;
   const dirDiff = useMemo(() => {
     if (!leftEntriesForDiff || !rightEntriesForDiff) {
       return null;
@@ -658,14 +669,12 @@ export default function App() {
             key={s}
             side={s}
             drives={drives}
-            rows={s === "left" ? leftRows : rightRows}
             diffMap={s === "left" ? leftDiffMap : rightDiffMap}
             highlightNew={highlightNew}
             newItemHours={newItemHours}
             filterRef={s === "left" ? leftFilterRef : rightFilterRef}
             pathEditTick={pathEditTick}
             terminalOpen={terminalOpen[s]}
-            terminalCwd={cursorDir(s)}
             terminalTick={terminalTick[s]}
             activateRow={activateRow}
             toggleSelect={toggleSelect}
@@ -705,7 +714,7 @@ export default function App() {
       {bookmarksOpen ? (
         <BookmarksMenu
           bookmarks={bookmarks}
-          currentPath={tab.path}
+          currentPath={activePath}
           onGo={(p) => {
             closeBookmarks();
             goTo(side, p);
@@ -741,7 +750,7 @@ export default function App() {
 
       {finderOpen ? (
         <Finder
-          initialRoot={tab.path}
+          initialRoot={activePath}
           selectedRoots={selectedDirPaths}
           onClose={closeFinder}
           onOpen={openFound}
@@ -758,7 +767,7 @@ export default function App() {
         />
       ) : null}
 
-      <Toasts items={toasts} />
+      <Toasts />
     </div>
   );
 }

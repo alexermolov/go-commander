@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff, FolderOpen, HardDrive, Loader2, Plus, X } from 'lucide-react';
 import type { Drive, PanelState, Side, SortKey } from '../types';
 import { useI18n } from '../i18n';
@@ -127,7 +127,9 @@ export default function Panel({
 
   const files = tab.entries.filter((e) => !e.isDir).length;
   const dirs = tab.entries.filter((e) => e.isDir).length;
-  const selectedSet = new Set(tab.selected);
+  // Keep the selection Set stable across cursor-only re-renders so the
+  // memoized rows in FileTable receive the same `selected` reference.
+  const selectedSet = useMemo(() => new Set(tab.selected), [tab.selected]);
   const selSize = tab.entries
     .filter((e) => selectedSet.has(e.name) && !e.isDir)
     .reduce((acc, e) => acc + e.size, 0);

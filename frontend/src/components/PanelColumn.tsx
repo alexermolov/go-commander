@@ -1,13 +1,26 @@
 // PanelColumn renders one side of the dual-pane layout: the file Panel plus the
-// docked TerminalPanel beneath it. It derives the virtual/archive path details
-// from the panel itself, so App only passes the raw state and side-aware
-// handlers (each already takes a Side as its first argument).
+// docked TerminalPanel beneath it. It derives the virtual/archive path details,
+// the table rows and the terminal working directory from the session store
+// itself, so App only passes the raw state and side-aware handlers (each
+// already takes a Side as its first argument).
+//
+// Row derivation lives here (rather than in App) so that cursor moves, filter
+// keystrokes and selection changes re-render only this column; the handlers
+// passed down to Panel are memoized so the memoized rows in FileTable stay
+// stable across those renders.
 
-import React from 'react';
-import type { Drive, Side } from '../types';
+import React, { memo, useCallback, useMemo } from 'react';
+import type { Drive, Side, SortKey } from '../types';
 import { useSessionStore } from '../store/sessionStore';
-import { activeTabOf } from '../lib/panelState';
-import { archiveFileOf, innerPathOf, isVirtualPath } from '../utils';
+import { useUiStore } from '../store/uiStore';
+import { activeTabOf, rowsForTab } from '../lib/panelState';
+import {
+  archiveFileOf,
+  hostDirOf,
+  innerPathOf,
+  isRemotePath,
+  isVirtualPath,
+} from '../utils';
 import Panel from './Panel';
 import TerminalPanel from './TerminalPanel';
 import type { Row } from './FileTable';
@@ -15,14 +28,12 @@ import type { Row } from './FileTable';
 interface Props {
   side: Side;
   drives: Drive[];
-  rows: Row[];
   diffMap?: Record<string, string>;
   highlightNew: boolean;
   newItemHours: number;
   filterRef: React.RefObject<HTMLInputElement | null>;
   pathEditTick: number;
   terminalOpen: boolean;
-  terminalCwd: string;
   terminalTick: number;
   activateRow: (s: Side, row: Row) => void;
   toggleSelect: (s: Side, name: string) => void;
@@ -33,17 +44,15 @@ interface Props {
   onToast: (text: string, kind?: 'info' | 'error') => void;
 }
 
-export default function PanelColumn({
+function panelColumn({
   side,
   drives,
-  rows,
   diffMap,
   highlightNew,
   newItemHours,
   filterRef,
   pathEditTick,
   terminalOpen,
-  terminalCwd,
   terminalTick,
   activateRow,
   toggleSelect,
@@ -53,8 +62,9 @@ export default function PanelColumn({
   closeTerminal,
   onToast,
 }: Props) {
-  // The panel, its active flag and all navigation actions live in the session
-  // store, so App only passes the app-level handlers and presentation props.
+  // The panel and its active flag live in the session store. Subscribing to the
+  // whole panel object here (and not in App) confines cursor/selection/filter
+  // updates to this column.
   const panel = useSessionStore((s) => s.panels[side]);
   const active = useSessionStore((s) => s.side === side);
   const { load, setSide, setCursor, sortBy, setFilter, toggleHidden, newTab, closeTab, selectTab } =
@@ -62,6 +72,51 @@ export default function PanelColumn({
   const t = activeTabOf(panel)!;
   const virtual = isVirtualPath(t.path);
   const archivePath = virtual ? (archiveFileOf(t.path) ?? '') : t.path;
+
+  // Rows depend on entries/filter/sort/path, not on the cursor, so arrow-key
+  // navigation never re-sorts the listing.
+  const rows = useMemo(
+    () => rowsForTab(t),
+    [t.entries, t.filter, t.sort, t.path],
+  );
+
+  // The terminal starts in the panel's real directory (network locations and
+  // virtual paths fall back accordingly).
+  const terminalCwd = useMemo(() => {
+    const host = hostDirOf(t.path);
+    if (host) {
+      return host;
+    }
+    return isRemotePath(t.path) ? '' : t.path;
+  }, [t.path]);
+
+  // Handlers are memoized (and only depend on stable props/store actions) so
+  // FileTable/FileRow keep their identity as the cursor moves.
+  const onFocus = useCallback(() => setSide(side), [setSide, side]);
+  const tabId = t.id;
+  const onNavigate = useCallback((path: string) => void load(side, tabId, path), [load, side, tabId]);
+  const onCursor = useCallback((index: number) => setCursor(side, index), [setCursor, side]);
+  const onActivateRow = useCallback((row: Row) => activateRow(side, row), [activateRow, side]);
+  const onToggleSelect = useCallback((name: string) => toggleSelect(side, name), [side, toggleSelect]);
+  const onContextMenuRow = useCallback(
+    (row: Row, e: React.MouseEvent) => openRowContextMenu(side, row, e),
+    [openRowContextMenu, side],
+  );
+  const onSort = useCallback((key: SortKey) => sortBy(side, key), [side, sortBy]);
+  const onFilter = useCallback((value: string) => setFilter(side, value), [setFilter, side]);
+  const onToggleHidden = useCallback(() => toggleHidden(side), [side, toggleHidden]);
+  const onRowDragStart = useCallback(
+    (row: Row, e: React.DragEvent) => handleRowDragStart(side, row, e),
+    [handleRowDragStart, side],
+  );
+  const onDropRow = useCallback(
+    (row: Row | null, e: React.DragEvent) => handleDropRow(side, row, e),
+    [handleDropRow, side],
+  );
+  const onNewTab = useCallback(() => newTab(side), [newTab, side]);
+  const onCloseTab = useCallback(() => closeTab(side), [closeTab, side]);
+  const onSelectTab = useCallback((index: number) => selectTab(side, index), [selectTab, side]);
+  const onCloseTerminal = useCallback(() => closeTerminal(side), [closeTerminal, side]);
 
   return (
     <div className="panel-col">
@@ -74,20 +129,20 @@ export default function PanelColumn({
         virtual={virtual}
         realPath={archivePath}
         innerPath={virtual ? innerPathOf(t.path) : ''}
-        onFocus={() => setSide(side)}
-        onNavigate={(path) => void load(side, t.id, path)}
-        onCursor={(index) => setCursor(side, index)}
-        onActivateRow={(row) => activateRow(side, row)}
-        onToggleSelect={(name) => toggleSelect(side, name)}
-        onContextMenuRow={(row, e) => openRowContextMenu(side, row, e)}
-        onSort={(key) => sortBy(side, key)}
-        onFilter={(value) => setFilter(side, value)}
-        onToggleHidden={() => toggleHidden(side)}
-        onRowDragStart={(row, e) => handleRowDragStart(side, row, e)}
-        onDropRow={(row, e) => handleDropRow(side, row, e)}
-        onNewTab={() => newTab(side)}
-        onCloseTab={() => closeTab(side)}
-        onSelectTab={(index) => selectTab(side, index)}
+        onFocus={onFocus}
+        onNavigate={onNavigate}
+        onCursor={onCursor}
+        onActivateRow={onActivateRow}
+        onToggleSelect={onToggleSelect}
+        onContextMenuRow={onContextMenuRow}
+        onSort={onSort}
+        onFilter={onFilter}
+        onToggleHidden={onToggleHidden}
+        onRowDragStart={onRowDragStart}
+        onDropRow={onDropRow}
+        onNewTab={onNewTab}
+        onCloseTab={onCloseTab}
+        onSelectTab={onSelectTab}
         diffMap={diffMap}
         highlightNew={highlightNew}
         newItemHours={newItemHours}
@@ -98,9 +153,11 @@ export default function PanelColumn({
         open={terminalOpen}
         cwd={terminalCwd}
         restartTick={terminalTick}
-        onClose={() => closeTerminal(side)}
+        onClose={onCloseTerminal}
         onToast={onToast}
       />
     </div>
   );
 }
+
+export default memo(panelColumn);

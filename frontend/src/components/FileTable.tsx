@@ -300,7 +300,7 @@ const FileRow = memo(function FileRow({
 
 // --------------------------------------------------------------- table
 
-export default function FileTable({
+function FileTable({
   rows,
   dir,
   cursor,
@@ -564,3 +564,8 @@ export default function FileTable({
     </div>
   );
 }
+
+// FileTable is memoized so a re-render triggered by something other than the
+// rows (e.g. a cursor move) only re-renders the changed window, and the
+// memoized FileRows inside skip rows whose props are unchanged.
+export default memo(FileTable);

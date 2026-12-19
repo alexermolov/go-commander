@@ -9,7 +9,6 @@ import type { I18nValue } from '../i18n';
 import { useDialogsStore } from '../store/dialogsStore';
 import { useOpsStore } from '../store/opsStore';
 import { useSessionStore } from '../store/sessionStore';
-import type { OpResult, Side } from '../types';
 import { activeTabOf, rowsFor } from '../lib/panelState';
 import {
   archiveFileOf,
@@ -62,13 +61,10 @@ export function useFileActions({
   addToast,
   t,
 }: FileActionsOptions): FileActions {
-  const panels = useSessionStore((s) => s.panels);
-  const side = useSessionStore((s) => s.side);
-  const otherSide: Side = side === 'left' ? 'right' : 'left';
-  const tab = activeTabOf(panels[side])!;
-  const otherTab = activeTabOf(panels[otherSide]);
   // Dialog opening and queue completion come from the global stores, so these
-  // actions need no setters or waiters passed in from App.
+  // actions need no setters or waiters passed in from App. The panels and the
+  // active side are read imperatively via getState so this hook does not
+  // subscribe App to the session (which would re-render on every cursor move).
   const setDialog = useDialogsStore((s) => s.setDialog);
   const whenDone = useOpsStore((s) => s.whenDone);
   const register = useOpsStore((s) => s.register);
@@ -78,26 +74,29 @@ export function useFileActions({
   const [fileClipboard, setFileClipboard] = useState<FileClipboard | null>(null);
 
   const cursorEntry = useCallback((): CursorEntry | null => {
-    const t = activeTabOf(panels[side]);
-    if (!t) {
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
+    if (!tab) {
       return null;
     }
-    const rows = rowsFor(panels[side]);
-    const row = rows[t.cursor];
+    const rows = rowsFor(st.panels[st.side]);
+    const row = rows[tab.cursor];
     if (!row || row.parent || !row.entry) {
       return null;
     }
     const isDir = row.entry.isDir;
-    return { name: row.entry.name, path: joinPath(t.path, row.entry.name), isDir };
-  }, [panels, side]);
+    return { name: row.entry.name, path: joinPath(tab.path, row.entry.name), isDir };
+  }, []);
 
   const selectedPaths = useCallback((): string[] => {
-    if (tab.selected.length > 0) {
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
+    if (tab && tab.selected.length > 0) {
       return tab.selected.map((n) => joinPath(tab.path, n));
     }
     const cur = cursorEntry();
     return cur ? [cur.path] : [];
-  }, [cursorEntry, tab]);
+  }, [cursorEntry]);
 
   // deleteMovedSources removes the originals after a move into an archive:
   // real files are deleted, entries inside editable archives are removed with
@@ -183,6 +182,8 @@ export function useFileActions({
       if (sources.length === 0) {
         return;
       }
+      const st = useSessionStore.getState();
+      const otherTab = activeTabOf(st.panels[st.side === 'left' ? 'right' : 'left']);
       if (otherTab && isVirtualPath(otherTab.path) && isEditableArchiveDir(otherTab.path)) {
         // The other panel browses inside an editable archive: copy/move
         // directly into it instead of falling back to the host folder.
@@ -199,12 +200,14 @@ export function useFileActions({
       }
       setDialog({ kind: 'copymove', op, sources, dest });
     },
-    [addToast, cursorEntry, otherTab, selectedPaths, setDialog, startArchiveAdd, t],
+    [addToast, cursorEntry, selectedPaths, setDialog, startArchiveAdd, t],
   );
 
   const startSync = useCallback(async () => {
-    const srcTab = activeTabOf(panels[side]);
-    const dstTab = activeTabOf(panels[otherSide]);
+    const st = useSessionStore.getState();
+    const side = st.side;
+    const srcTab = activeTabOf(st.panels[side]);
+    const dstTab = activeTabOf(st.panels[side === 'left' ? 'right' : 'left']);
     if (!srcTab || !dstTab) {
       return;
     }
@@ -242,11 +245,13 @@ export function useFileActions({
     } else {
       addToast(res.error ?? t('toast.syncFailed'), 'error');
     }
-  }, [addToast, panels, side, otherSide, t, whenDone]);
+  }, [addToast, t, whenDone]);
 
   const startArchive = useCallback(() => {
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
     const sources = selectedPaths();
-    if (sources.length === 0) {
+    if (!tab || sources.length === 0) {
       return;
     }
     if (isVirtualPath(tab.path)) {
@@ -260,12 +265,14 @@ export function useFileActions({
         : 'archive';
     const dest = joinPath(tab.path, `${stem}.zip`);
     setDialog({ kind: 'archive', sources, dest });
-  }, [addToast, selectedPaths, setDialog, tab.path, t]);
+  }, [addToast, selectedPaths, setDialog, t]);
 
   const startExtract = useCallback(
     (folder: boolean) => {
+      const st = useSessionStore.getState();
+      const tab = activeTabOf(st.panels[st.side]);
       const sources = selectedPaths();
-      if (sources.length === 0) {
+      if (!tab || sources.length === 0) {
         return;
       }
       const isArchiveSource = (p: string) => {
@@ -282,24 +289,34 @@ export function useFileActions({
       const dest = isVirtualPath(tab.path) ? hostDirOf(tab.path) ?? '' : tab.path;
       setDialog({ kind: 'extract', sources, dest, folder });
     },
-    [addToast, selectedPaths, setDialog, tab.entries, tab.path, t],
+    [addToast, selectedPaths, setDialog, t],
   );
 
   const startMkdir = useCallback(() => {
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
+    if (!tab) {
+      return;
+    }
     if (isVirtualPath(tab.path) && !isEditableArchiveDir(tab.path)) {
       addToast(t('toast.cannotCreateFolderInArchive'), 'error');
       return;
     }
     setDialog({ kind: 'mkdir', base: t('dialog.defaultNewFolder') });
-  }, [addToast, setDialog, tab.path, t]);
+  }, [addToast, setDialog, t]);
 
   const startNewFile = useCallback(() => {
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
+    if (!tab) {
+      return;
+    }
     if (isVirtualPath(tab.path) && !isEditableArchiveDir(tab.path)) {
       addToast(t('toast.cannotCreateFileInArchive'), 'error');
       return;
     }
     setDialog({ kind: 'newfile', base: t('dialog.defaultNewFile') });
-  }, [addToast, setDialog, tab.path, t]);
+  }, [addToast, setDialog, t]);
 
   const startDelete = useCallback(() => {
     const paths = selectedPaths();
@@ -404,7 +421,8 @@ export function useFileActions({
       addToast(t('toast.clipboardEmpty'), 'info');
       return;
     }
-    const target = activeTabOf(panels[side]);
+    const st = useSessionStore.getState();
+    const target = activeTabOf(st.panels[st.side]);
     if (!target) {
       return;
     }
@@ -432,7 +450,7 @@ export function useFileActions({
         }
       });
     }
-  }, [fileClipboard, panels, side, addToast, startArchiveAdd, register, setFileClipboard, t]);
+  }, [fileClipboard, addToast, startArchiveAdd, register, setFileClipboard, t]);
 
   return {
     cursorEntry,
