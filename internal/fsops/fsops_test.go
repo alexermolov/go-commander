@@ -2,6 +2,7 @@ package fsops
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -247,6 +248,211 @@ func TestMoveFile(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(dstDir, "a.txt")); string(data) != "x" {
 		t.Error("target content wrong")
+	}
+}
+
+// TestMoveDirIntoItself verifies that moving a directory into its own subtree
+// is refused instead of deleting the freshly transferred copy together with
+// the source when the source tree is removed.
+func TestMoveDirIntoItself(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "a.txt"), "A")
+	inner := filepath.Join(src, "sub")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: inner})
+	if err == nil {
+		t.Fatal("moving a folder into itself must be refused")
+	}
+	if data, rerr := os.ReadFile(filepath.Join(src, "a.txt")); rerr != nil || string(data) != "A" {
+		t.Errorf("source must stay intact, got %v %q", rerr, data)
+	}
+}
+
+// TestMoveDirOntoItself verifies that moving a directory onto itself (both
+// panels in the same folder) is refused; the overwrite path would otherwise
+// delete the source before attempting the transfer.
+func TestMoveDirOntoItself(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "proj")
+	src := filepath.Join(srcDir, "inner")
+	writeFile(t, filepath.Join(src, "a.txt"), "A")
+
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: srcDir, Mode: "overwrite"})
+	if err == nil {
+		t.Fatal("moving a folder onto itself must be refused")
+	}
+	if data, rerr := os.ReadFile(filepath.Join(src, "a.txt")); rerr != nil || string(data) != "A" {
+		t.Errorf("source must stay intact, got %v %q", rerr, data)
+	}
+}
+
+// TestCopyFileOntoItself verifies that copying a file onto itself is refused;
+// the overwrite path would otherwise remove the source before reading it.
+func TestCopyFileOntoItself(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	writeFile(t, src, "data")
+
+	m, _ := newManager(t)
+	for _, mode := range []string{"ask", "overwrite"} {
+		if _, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: root, Mode: mode}); err == nil {
+			t.Fatalf("copying a file onto itself (mode %q) must be refused", mode)
+		}
+	}
+	if data, rerr := os.ReadFile(src); rerr != nil || string(data) != "data" {
+		t.Errorf("source must stay intact, got %v %q", rerr, data)
+	}
+}
+
+// TestMoveDirOverwriteSwapsSafely verifies the same-volume overwrite path:
+// the source is moved aside, the old target is dropped and the source is
+// renamed into place, with nothing left behind.
+func TestMoveDirOverwriteSwapsSafely(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "new.txt"), "new")
+	dstDir := filepath.Join(root, "dst")
+	old := filepath.Join(dstDir, "proj")
+	writeFile(t, filepath.Join(old, "old.txt"), "old")
+
+	m, _ := newManager(t)
+	if _, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(old, "new.txt")); rerr != nil || string(data) != "new" {
+		t.Errorf("target must hold the moved tree, got %v %q", rerr, data)
+	}
+	if _, serr := os.Stat(filepath.Join(old, "old.txt")); !os.IsNotExist(serr) {
+		t.Error("old target content must be replaced")
+	}
+	if _, serr := os.Stat(src); !os.IsNotExist(serr) {
+		t.Error("source must be gone")
+	}
+	entries, _ := os.ReadDir(dstDir)
+	if len(entries) != 1 || entries[0].Name() != "proj" {
+		t.Errorf("staging leftovers in destination: %v", entries)
+	}
+}
+
+// TestMoveFileOverwriteSwapsSafely verifies the same-volume overwrite path
+// for a single file: the existing target is only removed once the source is
+// staged next to it.
+func TestMoveFileOverwriteSwapsSafely(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	writeFile(t, src, "new")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, filepath.Join(dstDir, "a.txt"), "old")
+
+	m, _ := newManager(t)
+	if _, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(dstDir, "a.txt")); rerr != nil || string(data) != "new" {
+		t.Errorf("target must hold the moved file, got %v %q", rerr, data)
+	}
+	if _, serr := os.Stat(src); !os.IsNotExist(serr) {
+		t.Error("source must be gone")
+	}
+}
+
+// withFailingAsideRename forces the initial rename of src aside to fail,
+// standing in for a cross-volume move or a directory locked by another
+// process. Later renames (the staging swap) run for real.
+func withFailingAsideRename(t *testing.T, src string) {
+	t.Helper()
+	orig := osRename
+	osRename = func(oldpath, newpath string) error {
+		if oldpath == src {
+			return fmt.Errorf("simulated lock: %s is busy", oldpath)
+		}
+		return orig(oldpath, newpath)
+	}
+	t.Cleanup(func() { osRename = orig })
+}
+
+// TestMoveDirOverwriteStagedCopy verifies the cross-volume overwrite path:
+// the tree is copied into a staging directory and swapped into place only
+// after the copy completed.
+func TestMoveDirOverwriteStagedCopy(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "new.txt"), "new")
+	dstDir := filepath.Join(root, "dst")
+	old := filepath.Join(dstDir, "proj")
+	writeFile(t, filepath.Join(old, "old.txt"), "old")
+	withFailingAsideRename(t, src)
+
+	m, _ := newManager(t)
+	if _, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(old, "new.txt")); rerr != nil || string(data) != "new" {
+		t.Errorf("target must hold the moved tree, got %v %q", rerr, data)
+	}
+	if _, serr := os.Stat(filepath.Join(old, "old.txt")); !os.IsNotExist(serr) {
+		t.Error("old target content must be replaced")
+	}
+	if _, serr := os.Stat(src); !os.IsNotExist(serr) {
+		t.Error("source must be gone")
+	}
+	entries, _ := os.ReadDir(dstDir)
+	if len(entries) != 1 || entries[0].Name() != "proj" {
+		t.Errorf("staging leftovers in destination: %v", entries)
+	}
+}
+
+// TestMoveDirOverwriteSkipKeepsBothTrees reproduces the reported data loss:
+// the source is locked (the aside rename fails), a file cannot be copied and
+// the user chooses to skip it. Neither the source tree nor the existing
+// target may be destroyed, and the staging directory must be cleaned up.
+func TestMoveDirOverwriteSkipKeepsBothTrees(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(src, "keep.txt"), "keep")
+	dstDir := filepath.Join(root, "dst")
+	old := filepath.Join(dstDir, "proj")
+	writeFile(t, filepath.Join(old, "old.txt"), "old")
+	withFailingAsideRename(t, src)
+
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{
+		Op:      "move",
+		Sources: []string{src},
+		DestDir: dstDir,
+		Mode:    "ask",
+		OnConflict: func(context.Context, ConflictInfo) ConflictChoice {
+			// Sabotage the source while the root conflict is resolved: the
+			// already-planned file becomes a directory, so reading it fails
+			// the way a locked file would.
+			os.Remove(filepath.Join(src, "keep.txt"))
+			if err := os.MkdirAll(filepath.Join(src, "keep.txt"), 0o755); err != nil {
+				t.Errorf("sabotage: %v", err)
+			}
+			return ConflictChoice{Action: ConflictOverwrite}
+		},
+		OnError: func(context.Context, string, error) CopyChoice { return CopySkip },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, serr := os.Stat(filepath.Join(src, "keep.txt")); serr != nil {
+		t.Errorf("source tree must stay intact: %v", serr)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(old, "old.txt")); rerr != nil || string(data) != "old" {
+		t.Errorf("existing target must stay intact, got %v %q", rerr, data)
+	}
+	entries, _ := os.ReadDir(dstDir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".proj.gcmv") {
+			t.Errorf("staging leftover in destination: %s", e.Name())
+		}
 	}
 }
 

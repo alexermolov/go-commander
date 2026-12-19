@@ -103,6 +103,8 @@ export interface DeleteErrorEvent {
 
 export interface CopyErrorEvent {
   opId: string;
+  /** "copy" | "move" — used for the prompt title. */
+  op?: string;
   path: string;
   error: string;
 }

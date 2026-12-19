@@ -310,7 +310,13 @@ function OpPromptModal({ prompt, onDone }: { prompt: OpPrompt; onDone: () => voi
         onKeyDown={(ev) => handleModalKeyDown(ev, modalRef.current, { onClose: () => decide('cancel') })}
       >
         <header className="modal-header">
-          <span>{isDelete ? t('dialog.deleteSkipPrompt') : t('dialog.copySkipPrompt')}</span>
+          <span>
+            {isDelete
+              ? t('dialog.deleteSkipPrompt')
+              : prompt.kind === 'copyError' && prompt.event.op === 'move'
+                ? t('dialog.moveSkipPrompt')
+                : t('dialog.copySkipPrompt')}
+          </span>
         </header>
         <div className="modal-body">
           <div className="conflict-box">

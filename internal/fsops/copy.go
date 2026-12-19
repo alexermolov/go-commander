@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -180,6 +181,14 @@ func (m *Manager) Run(opts CopyOptions) ([]string, error) {
 			return nil, ErrVirtual
 		}
 	}
+	// Refuse transfers whose destination is the source itself or lies inside
+	// it (see checkSelfTarget) before any panel is touched, so both the local
+	// and the remote pipeline are covered.
+	for _, s := range opts.Sources {
+		if err := checkSelfTarget(opts.Op, s, opts.DestDir); err != nil {
+			return nil, err
+		}
+	}
 	// Network locations (SFTP/FTP/WebDAV/SMB) go through a dedicated pipeline
 	// that reads and writes via the vfs layer, so any local/remote combination
 	// works. UNC paths (\\server\share) are handled by the OS and stay local.
@@ -220,6 +229,57 @@ func (m *Manager) Run(opts CopyOptions) ([]string, error) {
 	err := r.runPlans(ctx, plans)
 	ps.finish(err)
 	return r.skipped, err
+}
+
+// checkSelfTarget refuses a transfer whose destination is the source itself
+// or lies inside the source directory. A copy onto itself would delete the
+// source (the overwrite path removes the target before reading it), a copy
+// into its own subtree duplicates the tree, and a move into itself is worse:
+// the source tree is removed after the transfer, taking the freshly copied
+// files with it. dst is where the source would land, mirroring runPlan and
+// planRemote.
+func checkSelfTarget(op, src, destDir string) error {
+	if src == "" || destDir == "" || vfs.IsVirtual(src) {
+		return nil // archive members are copy-only; the dest is a real or remote dir
+	}
+	dst := vfs.Join(destDir, vfs.Base(src))
+	same, inside := sameOrInsidePath(dst, src)
+	if !same && !inside {
+		return nil
+	}
+	verb := "copy"
+	if op == "move" {
+		verb = "move"
+	}
+	if same {
+		return fmt.Errorf("cannot %s %s: source and destination are the same", verb, src)
+	}
+	return fmt.Errorf("cannot %s %s into itself", verb, src)
+}
+
+// sameOrInsidePath reports whether dst equals src or lies inside the src
+// directory. Local paths on Windows compare case-insensitively (NTFS is
+// case-insensitive by default); remote trees compare case-sensitively, the
+// usual server convention.
+func sameOrInsidePath(dst, src string) (same, inside bool) {
+	norm := func(p string) string {
+		return strings.TrimRight(strings.ReplaceAll(p, `\`, "/"), "/")
+	}
+	d, s := norm(dst), norm(src)
+	if s == "" {
+		return false, false // a drive or location root cannot be guarded meaningfully
+	}
+	eq := strings.EqualFold
+	if !(runtime.GOOS == "windows" && !vfs.IsRemote(d) && !vfs.IsRemote(s)) {
+		eq = func(a, b string) bool { return a == b }
+	}
+	if eq(d, s) {
+		return true, false
+	}
+	if len(d) > len(s) && eq(d[:len(s)], s) && d[len(s)] == '/' {
+		return false, true
+	}
+	return false, false
 }
 
 func (r *copyRun) runPlans(ctx context.Context, plans []*sourcePlan) error {
@@ -485,14 +545,22 @@ func copyWithProgress(ctx context.Context, dst io.Writer, src io.Reader, display
 	}
 }
 
+// osRename indirects os.Rename so tests can force the rename fast path to
+// fail, simulating a cross-volume move or a directory locked by another
+// process.
+var osRename = os.Rename
+
 // moveFile tries a fast rename and falls back to copy+delete for a single
-// real file.
+// real file. When the target exists and the user chose to overwrite, the
+// replacement is staged: the source is first renamed or copied to a temporary
+// sibling, and the existing target is removed only once the new content is
+// safely in place, so a locked source cannot destroy the target.
 func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) error {
+	entry := sp.entries[0]
 	if st, err := os.Stat(dst); err == nil {
 		if st.IsDir() {
-			return fmt.Errorf("cannot overwrite directory %q with a file", dst)
+			return r.failPlan(ctx, sp, fmt.Errorf("cannot overwrite directory %q with a file", dst))
 		}
-		entry := sp.entries[0]
 		d, rerr := r.resolveConflict(ctx, r.opts.Mode, dst, st, ConflictInfo{
 			Path:          dst,
 			SourceSize:    entry.size,
@@ -504,23 +572,21 @@ func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) erro
 			return rerr
 		}
 		if d.skip {
-			r.ps.fileDone(sp.vpath)
+			r.accountSkip(sp.vpath, entry.size, 1)
 			return nil
 		}
 		if d.overwrite {
-			if err := os.Remove(dst); err != nil {
-				return r.failPlan(ctx, sp, err)
-			}
+			return r.replaceFile(ctx, sp, entry, dst)
 		}
 		dst = d.dst
 	}
-	if err := os.Rename(sp.vpath, dst); err == nil {
+	if err := osRename(sp.vpath, dst); err == nil {
 		r.ps.fileDone(sp.vpath)
 		return nil
 	}
 	// Cross-volume move: copy then remove the source. A skipped copy leaves the
 	// source in place rather than deleting data that was never transferred.
-	skipped, err := r.handleFile(ctx, "overwrite", sp.vpath, sp.vpath, dst, sp.entries[0])
+	skipped, err := r.handleFile(ctx, "overwrite", sp.vpath, sp.vpath, dst, entry)
 	if err != nil {
 		return err
 	}
@@ -533,7 +599,70 @@ func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) erro
 	return nil
 }
 
-// moveDir tries a fast directory rename and falls back to copy+delete.
+// stagingName returns a free temporary sibling path of dst used to stage a
+// replacement, so the original is only removed once the new content is in
+// place. The dot prefix keeps a leftover from an interrupted operation out of
+// casual listings.
+func stagingName(dst string) string {
+	dir, base := filepath.Dir(dst), filepath.Base(dst)
+	for i := 0; ; i++ {
+		name := fmt.Sprintf(".%s.gcmv.tmp", base)
+		if i > 0 {
+			name = fmt.Sprintf(".%s.gcmv-%d.tmp", base, i)
+		}
+		candidate := filepath.Join(dir, name)
+		if !exists(candidate) {
+			return candidate
+		}
+	}
+}
+
+// replaceFile swaps the existing file at dst for the source, staging the new
+// content under a temporary name so a failure never destroys the target
+// without a replacement.
+func (r *copyRun) replaceFile(ctx context.Context, sp *sourcePlan, entry planEntry, dst string) error {
+	staging := stagingName(dst)
+	if err := osRename(sp.vpath, staging); err == nil {
+		// Same volume: two renames move the source into place.
+		if err := os.Remove(dst); err != nil {
+			_ = osRename(staging, sp.vpath) // undo: leave both sides as they were
+			return r.failPlan(ctx, sp, err)
+		}
+		if err := osRename(staging, dst); err != nil {
+			_ = osRename(staging, sp.vpath)
+			return r.failPlan(ctx, sp, err)
+		}
+		r.ps.fileDone(sp.vpath)
+		return nil
+	}
+	// Cross-volume or locked source: copy to the staging name, then swap.
+	skipped, err := r.handleFile(ctx, "overwrite", sp.vpath, sp.vpath, staging, entry)
+	if err != nil {
+		os.Remove(staging)
+		return err
+	}
+	if skipped {
+		os.Remove(staging)
+		return nil
+	}
+	if err := os.Remove(dst); err != nil {
+		os.Remove(staging)
+		return r.failPlan(ctx, sp, err)
+	}
+	if err := osRename(staging, dst); err != nil {
+		os.Remove(staging)
+		return r.failPlan(ctx, sp, err)
+	}
+	if err := os.Remove(sp.vpath); err != nil {
+		return r.failPlan(ctx, sp, err)
+	}
+	return nil
+}
+
+// moveDir tries a fast directory rename and falls back to copy+delete. When
+// the target exists and the user chose to overwrite, the replacement is
+// staged in a temporary sibling directory and swapped into place only after
+// the transfer succeeded, so a locked source cannot destroy the target.
 func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error {
 	if st, err := os.Stat(dst); err == nil {
 		d, rerr := r.resolveConflict(ctx, r.opts.Mode, dst, st, ConflictInfo{
@@ -546,27 +675,47 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 			return rerr
 		}
 		if d.skip {
-			for range sp.entries {
-				r.ps.fileDone(sp.vpath)
-			}
+			r.accountSkip(sp.vpath, sp.total, len(sp.entries))
 			return nil
 		}
 		if d.overwrite {
-			if err := os.RemoveAll(dst); err != nil {
-				return r.failPlan(ctx, sp, err)
-			}
+			return r.replaceDir(ctx, sp, dst)
 		}
 		dst = d.dst
 	}
-	if err := os.Rename(sp.vpath, dst); err == nil {
-		for range sp.entries {
-			r.ps.fileDone(sp.vpath)
-		}
+	if err := osRename(sp.vpath, dst); err == nil {
+		r.markPlanDone(sp)
 		return nil
 	}
-	// Cross-volume move: copy then remove the source.
+	// Cross-volume move: copy then remove the source. A partial copy stays in
+	// the destination; the source is kept whole when anything was skipped.
+	complete, err := r.copyDirTree(ctx, sp, dst)
+	if err != nil {
+		return err
+	}
+	if complete {
+		if err := os.RemoveAll(sp.vpath); err != nil {
+			return r.failPlan(ctx, sp, err)
+		}
+	}
+	return nil
+}
+
+// markPlanDone advances the file counter over a whole source plan that was
+// transferred in a single step (a directory rename).
+func (r *copyRun) markPlanDone(sp *sourcePlan) {
+	for range sp.entries {
+		r.ps.fileDone(sp.vpath)
+	}
+}
+
+// copyDirTree copies the source tree into dst (created when missing) and
+// reports whether every entry transferred. Entries the user chose to skip
+// stay in the source tree; a partial copy is left in dst for the caller to
+// keep or clean up.
+func (r *copyRun) copyDirTree(ctx context.Context, sp *sourcePlan, dst string) (bool, error) {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return r.failPlan(ctx, sp, err)
+		return false, r.failPlan(ctx, sp, err)
 	}
 	type dirMeta struct {
 		path    string
@@ -577,13 +726,13 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 	anySkipped := false
 	for _, entry := range sp.entries {
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		target := filepath.Join(dst, filepath.FromSlash(entry.rel))
 		if entry.isDir {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				if _, ferr := r.fail(ctx, sp.vpath+"/"+entry.rel, 0, 0, err); ferr != nil {
-					return ferr
+					return false, ferr
 				}
 				anySkipped = true
 			}
@@ -601,7 +750,7 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 		}
 		skipped, err := r.handleFile(ctx, "overwrite", srcDisplay, srcReal, target, entry)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if skipped {
 			anySkipped = true
@@ -616,10 +765,46 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 			_ = os.Chtimes(d.path, time.Now(), d.entry.modTime)
 		}
 	}
-	if anySkipped {
-		// Leaving skipped files in the source tree means the tree cannot be
-		// removed without losing them; keep it whole.
+	return !anySkipped, nil
+}
+
+// replaceDir swaps the existing directory at dst for the source tree,
+// staging the transfer in a temporary sibling so a failure or a user skip
+// never leaves the target destroyed without a replacement.
+func (r *copyRun) replaceDir(ctx context.Context, sp *sourcePlan, dst string) error {
+	staging := stagingName(dst)
+	if err := osRename(sp.vpath, staging); err == nil {
+		// Same volume: move the source aside, drop the old target, swap in.
+		if err := os.RemoveAll(dst); err != nil {
+			_ = osRename(staging, sp.vpath) // undo: leave both trees as they were
+			return r.failPlan(ctx, sp, err)
+		}
+		if err := osRename(staging, dst); err != nil {
+			_ = osRename(staging, sp.vpath)
+			return r.failPlan(ctx, sp, err)
+		}
+		r.markPlanDone(sp)
 		return nil
+	}
+	// Cross-volume or locked source: copy to the staging directory, then swap.
+	complete, err := r.copyDirTree(ctx, sp, staging)
+	if err != nil {
+		os.RemoveAll(staging)
+		return err
+	}
+	if !complete {
+		// Skipped entries stay in the source tree; drop the partial copy and
+		// keep the existing target untouched.
+		os.RemoveAll(staging)
+		return nil
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		os.RemoveAll(staging)
+		return r.failPlan(ctx, sp, err)
+	}
+	if err := osRename(staging, dst); err != nil {
+		os.RemoveAll(staging)
+		return r.failPlan(ctx, sp, err)
 	}
 	if err := os.RemoveAll(sp.vpath); err != nil {
 		return r.failPlan(ctx, sp, err)

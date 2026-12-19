@@ -308,7 +308,7 @@ func (s *Ops) runOp(req RunRequest) OpResult {
 		DestDir: req.DestDir,
 		Mode:    req.Mode,
 		OnError: func(ctx context.Context, path string, err error) fsops.CopyChoice {
-			return s.promptCopyError(ctx, req.OpID, path, err)
+			return s.promptCopyError(ctx, req.OpID, req.Op, path, err)
 		},
 		OnConflict: func(ctx context.Context, info fsops.ConflictInfo) fsops.ConflictChoice {
 			return s.promptCopyConflict(ctx, req.OpID, info)
@@ -410,6 +410,7 @@ type DeleteErrorEvent struct {
 // CopyErrorEvent is emitted when a file cannot be copied or moved.
 type CopyErrorEvent struct {
 	OpID  string `json:"opId"`
+	Op    string `json:"op,omitempty"` // "copy" | "move", for the prompt title
 	Path  string `json:"path"`
 	Error string `json:"error"`
 }
@@ -473,9 +474,10 @@ func (s *Ops) promptDeleteError(ctx context.Context, opID, path string, err erro
 // promptCopyError emits a copy-error event and blocks until the frontend
 // responds through ResolveCopyError. It aborts when there is no UI or the
 // operation is cancelled.
-func (s *Ops) promptCopyError(ctx context.Context, opID, path string, err error) fsops.CopyChoice {
+func (s *Ops) promptCopyError(ctx context.Context, opID, op, path string, err error) fsops.CopyChoice {
 	choice := s.promptBlocking(ctx, "op:copyError", opID, CopyErrorEvent{
 		OpID:  opID,
+		Op:    op,
 		Path:  path,
 		Error: err.Error(),
 	})
