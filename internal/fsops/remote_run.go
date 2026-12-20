@@ -212,10 +212,16 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 			return nil
 		}
 		if err := vfs.RemoveAll(ctx, sp.dst); err != nil {
-			return err
+			// Removal may be partial; keep the fully staged new tree rather
+			// than discarding it too.
+			cleanupStaging = false
+			return fmt.Errorf("cannot remove existing target (new content kept at %s): %w", staging, err)
 		}
 		if err := vfs.Rename(ctx, staging, sp.dst); err != nil {
-			return err
+			// The old target is already gone; keep the staged new tree instead
+			// of discarding it as well.
+			cleanupStaging = false
+			return fmt.Errorf("cannot move replacement into place (new content kept at %s): %w", staging, err)
 		}
 		cleanupStaging = false
 	}
@@ -276,7 +282,7 @@ func remoteExists(ctx context.Context, p string) bool {
 
 // planRemote enumerates one source into transfer items rooted at dstDir.
 func planRemote(ctx context.Context, src, dstDir string) (remoteSourcePlan, error) {
-	info, err := vfs.StatInfo(ctx, src)
+	info, err := walkStat(ctx, src)
 	if err != nil {
 		return remoteSourcePlan{}, err
 	}
@@ -284,13 +290,14 @@ func planRemote(ctx context.Context, src, dstDir string) (remoteSourcePlan, erro
 	rootDst := vfs.Join(dstDir, base)
 	sp := remoteSourcePlan{src: src, dst: rootDst, isDir: info.IsDir()}
 	if !info.IsDir() {
+		size := itemSize(src, info)
 		sp.items = []remoteItem{{
 			src:     src,
 			dst:     rootDst,
-			size:    info.Size(),
+			size:    size,
 			modTime: info.ModTime(),
 		}}
-		sp.total = info.Size()
+		sp.total = size
 		return sp, nil
 	}
 	prefix := strings.TrimRight(src, "/\\")
@@ -299,15 +306,16 @@ func planRemote(ctx context.Context, src, dstDir string) (remoteSourcePlan, erro
 			return nil
 		}
 		rel := strings.TrimLeft(strings.TrimPrefix(p, prefix), "/\\")
+		size := itemSize(p, fi)
 		sp.items = append(sp.items, remoteItem{
 			src:     p,
 			dst:     vfs.Join(rootDst, rel),
 			isDir:   fi.IsDir(),
-			size:    fi.Size(),
+			size:    size,
 			modTime: fi.ModTime(),
 		})
 		if !fi.IsDir() {
-			sp.total += fi.Size()
+			sp.total += size
 		}
 		return nil
 	})
@@ -319,12 +327,39 @@ func planRemote(ctx context.Context, src, dstDir string) (remoteSourcePlan, erro
 	return sp, nil
 }
 
+// walkStat returns the FileInfo used while walking a tree: local paths are
+// stated without following symbolic links (os.Lstat), like the local pipeline
+// does, so a link to a directory is never descended into. Following links
+// would recurse forever on link cycles and duplicate linked trees instead of
+// transferring the link itself. Remote and in-archive paths go through vfs.
+func walkStat(ctx context.Context, p string) (fs.FileInfo, error) {
+	if !vfs.IsRemote(p) && !vfs.IsVirtual(p) {
+		return os.Lstat(p)
+	}
+	return vfs.StatInfo(ctx, p)
+}
+
+// itemSize returns the byte count used for progress accounting. A symbolic
+// link is transferred by content when it points at a regular file, so the
+// target's size is reported; a link to a directory or a broken link reports 0
+// and fails with a clear error at transfer time (a linked directory tree is
+// never duplicated).
+func itemSize(p string, fi fs.FileInfo) int64 {
+	if fi.Mode()&fs.ModeSymlink == 0 || vfs.IsRemote(p) {
+		return fi.Size()
+	}
+	if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+		return st.Size()
+	}
+	return 0
+}
+
 // walkRemote walks a virtual path (local, in-archive or remote), calling fn
 // for the root and every descendant, depth-first. Hidden entries are
 // included so local trees transfer completely, matching os.WalkDir in the
 // local pipeline.
 func walkRemote(ctx context.Context, root string, fn func(p string, fi fs.FileInfo) error) error {
-	info, err := vfs.StatInfo(ctx, root)
+	info, err := walkStat(ctx, root)
 	if err != nil {
 		return err
 	}
@@ -601,12 +636,16 @@ func skipVirtualTree(ctx context.Context, p string, ps *progressState) {
 }
 
 // countVirtualTree counts files and bytes under a virtual path (local or
-// remote) using the vfs layer.
+// remote) using the vfs layer. Like countTree, symlinks are counted as files
+// with no bytes and are never followed, so the totals match what the delete
+// walk actually removes.
 func countVirtualTree(ctx context.Context, p string) (files int, bytes int64) {
 	err := walkRemote(ctx, p, func(_ string, fi fs.FileInfo) error {
 		if !fi.IsDir() {
 			files++
-			bytes += fi.Size()
+			if fi.Mode().IsRegular() {
+				bytes += fi.Size()
+			}
 		}
 		return nil
 	})

@@ -1,11 +1,14 @@
 package fsops
 
 import (
+	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMoveProgressCountsBytesOnRename(t *testing.T) {
@@ -165,5 +168,144 @@ func TestRenameBatchRollbackCycle(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".gcrename-") {
 			t.Fatalf("leftover temp file: %s", e.Name())
 		}
+	}
+}
+
+// walkRemote must not follow local symbolic links: the local pipeline stays on
+// Lstat semantics (links are entries, never descended into), and following a
+// link cycle would recurse forever.
+func TestWalkRemoteDoesNotFollowLocalSymlinks(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "proj", "a.txt"), "A")
+	if err := os.Symlink(filepath.Join(root, "proj"), filepath.Join(root, "proj", "loop")); err != nil {
+		if strings.Contains(err.Error(), "privilege") {
+			t.Skip("symlinks require privileges: ", err)
+		}
+		t.Fatal(err)
+	}
+
+	var visited []string
+	err := walkRemote(context.Background(), root, func(p string, fi fs.FileInfo) error {
+		visited = append(visited, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root, proj, proj/a.txt, proj/loop — the link is a leaf, never a directory.
+	if len(visited) != 4 {
+		t.Fatalf("visited %d paths (%v); want 4 (link treated as a leaf)", len(visited), visited)
+	}
+	for _, p := range visited {
+		if strings.Contains(filepath.ToSlash(p), "loop/") {
+			t.Fatalf("descended into the symlink: %s", p)
+		}
+	}
+}
+
+// countVirtualTree (remote delete pre-scan) must agree with countTree for
+// local paths: symlinks count as one file with no bytes and are not followed.
+func TestCountVirtualTreeMatchesCountTreeOnSymlinks(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "dir", "a.txt"), "aaaa")
+	if err := os.Symlink(filepath.Join(root, "dir"), filepath.Join(root, "dir", "link")); err != nil {
+		if strings.Contains(err.Error(), "privilege") {
+			t.Skip("symlinks require privileges: ", err)
+		}
+		t.Fatal(err)
+	}
+
+	f1, b1 := countTree(filepath.Join(root, "dir"))
+	f2, b2 := countVirtualTree(context.Background(), filepath.Join(root, "dir"))
+	if f1 != f2 || b1 != b2 {
+		t.Fatalf("countTree=(%d,%d), countVirtualTree=(%d,%d); want equal", f1, b1, f2, b2)
+	}
+}
+
+// A failed swap must not discard the staged replacement after the old target
+// was already removed: the copied content has to survive somewhere.
+func TestMoveFileOverwriteKeepsStagingWhenSwapFails(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, src, "new content")
+	writeFile(t, filepath.Join(dstDir, "a.txt"), "old content")
+
+	orig := osRename
+	osRename = func(oldpath, newpath string) error { return os.ErrPermission }
+	t.Cleanup(func() { osRename = orig })
+
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
+	if err == nil {
+		t.Fatal("expected an error when the swap rename fails")
+	}
+	staging := filepath.Join(dstDir, ".a.txt.gcmv.tmp")
+	data, rerr := os.ReadFile(staging)
+	if rerr != nil || string(data) != "new content" {
+		t.Fatalf("staged content = %q (err %v); want it kept after the failed swap", data, rerr)
+	}
+	if data, rerr := os.ReadFile(src); rerr != nil || string(data) != "new content" {
+		t.Fatalf("source changed: %q (err %v)", data, rerr)
+	}
+}
+
+// The same hold for a whole directory replacement: a partial RemoveAll of the
+// old target must not throw away the fully staged new tree.
+func TestMoveDirOverwriteKeepsStagingWhenSwapFails(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "proj")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, filepath.Join(src, "new.txt"), "new")
+	writeFile(t, filepath.Join(dstDir, "proj", "old.txt"), "old")
+
+	orig := osRename
+	osRename = func(oldpath, newpath string) error { return os.ErrPermission }
+	t.Cleanup(func() { osRename = orig })
+
+	m, _ := newManager(t)
+	_, err := m.Run(CopyOptions{Op: "move", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"})
+	if err == nil {
+		t.Fatal("expected an error when the swap rename fails")
+	}
+	staging := filepath.Join(dstDir, ".proj.gcmv.tmp", "new.txt")
+	data, rerr := os.ReadFile(staging)
+	if rerr != nil || string(data) != "new" {
+		t.Fatalf("staged tree content = %q (err %v); want it kept after the failed swap", data, rerr)
+	}
+}
+
+// Copying a symbolic link must not modify the timestamps of the file it points
+// to (os.Chtimes follows the link).
+func TestCopySymlinkDoesNotTouchTargetTimes(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target.txt")
+	writeFile(t, target, "hello")
+	old := time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(target, old, old); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "link")
+	if err := os.Symlink(target, src); err != nil {
+		if strings.Contains(err.Error(), "privilege") {
+			t.Skip("symlinks require privileges: ", err)
+		}
+		t.Fatal(err)
+	}
+	dstDir := filepath.Join(root, "dst")
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := newManager(t)
+	if _, err := m.Run(CopyOptions{Op: "copy", Sources: []string{src}, DestDir: dstDir, Mode: "overwrite"}); err != nil {
+		t.Fatalf("copy symlink: %v", err)
+	}
+	st, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.ModTime().Equal(old) {
+		t.Fatalf("target mtime = %v; want unchanged %v", st.ModTime(), old)
 	}
 }

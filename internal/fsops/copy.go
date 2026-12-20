@@ -423,9 +423,9 @@ func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, srcReal, dst 
 		if err := createSymlink(entry.linkTarget, target, entry.linkIsDir); err != nil {
 			return fmt.Errorf("%s: %w", displayPath, err)
 		}
-		if !entry.modTime.IsZero() {
-			_ = os.Chtimes(target, time.Now(), entry.modTime)
-		}
+		// Symlink timestamps are deliberately left alone: os.Chtimes follows the
+		// link and would modify the file it points to (possibly outside the
+		// destination).
 		if srcReal != "" {
 			_ = applyPermissions(srcReal, target, entry)
 		}
@@ -684,8 +684,9 @@ func (r *copyRun) replaceFile(ctx context.Context, sp *sourcePlan, entry planEnt
 		return r.failPlan(ctx, sp, err)
 	}
 	if err := osRename(staging, dst); err != nil {
-		os.Remove(staging)
-		return r.failPlan(ctx, sp, err)
+		// The old target is already gone; keep the freshly copied content
+		// instead of discarding it as well.
+		return r.failPlan(ctx, sp, fmt.Errorf("cannot move replacement into place (new content kept at %s): %w", staging, err))
 	}
 	if err := os.Remove(sp.vpath); err != nil {
 		return r.failPlan(ctx, sp, err)
@@ -834,12 +835,14 @@ func (r *copyRun) replaceDir(ctx context.Context, sp *sourcePlan, dst string) er
 		return nil
 	}
 	if err := os.RemoveAll(dst); err != nil {
-		os.RemoveAll(staging)
-		return r.failPlan(ctx, sp, err)
+		// Removal may be partial; keep the fully staged new tree rather than
+		// discarding it too.
+		return r.failPlan(ctx, sp, fmt.Errorf("cannot remove existing target (new content kept at %s): %w", staging, err))
 	}
 	if err := osRename(staging, dst); err != nil {
-		os.RemoveAll(staging)
-		return r.failPlan(ctx, sp, err)
+		// The old target is already gone; keep the staged new tree instead of
+		// discarding it as well.
+		return r.failPlan(ctx, sp, fmt.Errorf("cannot move replacement into place (new content kept at %s): %w", staging, err))
 	}
 	if err := os.RemoveAll(sp.vpath); err != nil {
 		return r.failPlan(ctx, sp, err)
