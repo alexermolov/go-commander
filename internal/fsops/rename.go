@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"go-commander/internal/vfs"
@@ -34,7 +35,16 @@ func (m *Manager) Rename(oldPath, newPath string) error {
 		}
 		return vfs.Rename(ctx, oldPath, newPath)
 	}
-	if _, err := os.Stat(newPath); err == nil {
+	if oldPath == newPath {
+		return fmt.Errorf("target already exists: %s", newPath)
+	}
+	oldInfo, err := os.Lstat(oldPath)
+	if err != nil {
+		return err
+	}
+	// A case-only rename on a case-insensitive file system (or renaming a link
+	// onto itself) resolves to the same file and is not a real conflict.
+	if newInfo, err := os.Lstat(newPath); err == nil && !os.SameFile(oldInfo, newInfo) {
 		return fmt.Errorf("target already exists: %s", newPath)
 	}
 	return os.Rename(oldPath, newPath)
@@ -56,7 +66,6 @@ func (m *Manager) RenameBatch(pairs []RenamePair) error {
 		return errors.New("nothing to rename")
 	}
 
-	sourceSet := make(map[string]bool, len(pairs))
 	remoteBatch := false
 	for _, p := range pairs {
 		if vfs.IsVirtual(p.Old) || vfs.IsVirtual(p.New) {
@@ -65,12 +74,11 @@ func (m *Manager) RenameBatch(pairs []RenamePair) error {
 		if vfs.IsRemote(p.Old) || vfs.IsRemote(p.New) {
 			remoteBatch = true
 		}
-		sourceSet[p.Old] = true
 	}
 	// Network locations use the same two-phase scheme through the vfs layer;
 	// cross-connection renames are rejected by vfs.Rename itself.
 	if remoteBatch {
-		return m.renameBatchRemote(pairs, sourceSet)
+		return m.renameBatchRemote(pairs)
 	}
 
 	type op struct {
@@ -78,6 +86,17 @@ func (m *Manager) RenameBatch(pairs []RenamePair) error {
 	}
 	ops := make([]op, 0, len(pairs))
 	targets := make(map[string]bool, len(pairs))
+	// sources holds the paths that actually move away in this batch. An
+	// unchanged pair (old == new) does not free its name, so a target that
+	// collides with it is a real conflict rather than a swap.
+	sources := make(map[string]os.FileInfo, len(pairs))
+	caseFold := runtime.GOOS == "windows"
+	key := func(p string) string {
+		if caseFold {
+			return strings.ToLower(p)
+		}
+		return p
+	}
 	for _, p := range pairs {
 		if p.Old == p.New {
 			continue
@@ -85,31 +104,53 @@ func (m *Manager) RenameBatch(pairs []RenamePair) error {
 		if strings.TrimSpace(filepath.Base(p.New)) == "" {
 			return errors.New("empty target name")
 		}
-		if targets[p.New] {
+		if targets[key(p.New)] {
 			return fmt.Errorf("duplicate target name: %s", filepath.Base(p.New))
 		}
-		targets[p.New] = true
-		if _, err := os.Stat(p.Old); err != nil {
+		targets[key(p.New)] = true
+		info, err := os.Lstat(p.Old)
+		if err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(p.Old), err)
 		}
-		// The target may only already exist when it is itself being renamed
-		// away in this same batch (a swap); otherwise it is a real conflict.
-		if _, err := os.Stat(p.New); err == nil && !sourceSet[p.New] {
-			return fmt.Errorf("target already exists: %s", filepath.Base(p.New))
+		if _, dup := sources[key(p.Old)]; dup {
+			return fmt.Errorf("duplicate source: %s", filepath.Base(p.Old))
 		}
+		sources[key(p.Old)] = info
 		ops = append(ops, op{old: p.Old, new: p.New})
 	}
 	if len(ops) == 0 {
 		return nil
 	}
 
+	// The target may only already exist when it is itself being renamed away
+	// in this same batch (a swap, a permutation or a case-only rename);
+	// otherwise it is a real conflict.
+	for _, o := range ops {
+		newInfo, err := os.Lstat(o.new)
+		if err != nil {
+			continue
+		}
+		_, beingRenamed := sources[key(o.new)]
+		if !beingRenamed {
+			for _, si := range sources {
+				if os.SameFile(newInfo, si) {
+					beingRenamed = true
+					break
+				}
+			}
+		}
+		if !beingRenamed {
+			return fmt.Errorf("target already exists: %s", filepath.Base(o.new))
+		}
+	}
+
 	// Phase 1: move every source aside to a unique temporary name in its own
 	// directory, freeing the target names.
 	for i := range ops {
 		ops[i].temp = tempRenameName(ops[i].old, i)
-		if err := os.Rename(ops[i].old, ops[i].temp); err != nil {
+		if err := osRename(ops[i].old, ops[i].temp); err != nil {
 			for j := i - 1; j >= 0; j-- {
-				_ = os.Rename(ops[j].temp, ops[j].old)
+				_ = osRename(ops[j].temp, ops[j].old)
 			}
 			return err
 		}
@@ -117,12 +158,16 @@ func (m *Manager) RenameBatch(pairs []RenamePair) error {
 
 	// Phase 2: move the temporaries to their final names.
 	for i := range ops {
-		if err := os.Rename(ops[i].temp, ops[i].new); err != nil {
-			for j := i - 1; j >= 0; j-- {
-				_ = os.Rename(ops[j].new, ops[j].old)
+		if err := osRename(ops[i].temp, ops[i].new); err != nil {
+			// Move placed entries back to their temporary names first. A
+			// permutation can map one entry's new path onto another entry's
+			// old path, so restoring directly could overwrite a source that
+			// has not been moved back yet.
+			for j := 0; j < i; j++ {
+				_ = osRename(ops[j].new, ops[j].temp)
 			}
-			for j := i; j < len(ops); j++ {
-				_ = os.Rename(ops[j].temp, ops[j].old)
+			for j := 0; j < len(ops); j++ {
+				_ = osRename(ops[j].temp, ops[j].old)
 			}
 			return err
 		}
@@ -134,11 +179,12 @@ func (m *Manager) RenameBatch(pairs []RenamePair) error {
 // It mirrors the local two-phase scheme (source -> temporary -> final) so
 // swaps and permutations work, using the vfs layer for every stat and
 // rename; paths inside archives never reach here.
-func (m *Manager) renameBatchRemote(pairs []RenamePair, sourceSet map[string]bool) error {
+func (m *Manager) renameBatchRemote(pairs []RenamePair) error {
 	ctx := context.Background()
 	type op struct{ old, new, temp string }
 	ops := make([]op, 0, len(pairs))
 	targets := make(map[string]bool, len(pairs))
+	sources := make(map[string]bool, len(pairs))
 	for _, p := range pairs {
 		if p.Old == p.New {
 			continue
@@ -154,15 +200,20 @@ func (m *Manager) renameBatchRemote(pairs []RenamePair, sourceSet map[string]boo
 		if _, err := vfs.StatInfo(ctx, p.Old); err != nil {
 			return fmt.Errorf("%s: %w", vfs.Base(p.Old), err)
 		}
-		// The target may only already exist when it is itself being renamed
-		// away in this same batch (a swap); otherwise it is a real conflict.
-		if _, err := vfs.StatInfo(ctx, p.New); err == nil && !sourceSet[p.New] {
-			return fmt.Errorf("target already exists: %s", base)
+		if sources[p.Old] {
+			return fmt.Errorf("duplicate source: %s", vfs.Base(p.Old))
 		}
+		sources[p.Old] = true
 		ops = append(ops, op{old: p.Old, new: p.New})
 	}
 	if len(ops) == 0 {
 		return nil
+	}
+
+	for _, o := range ops {
+		if _, err := vfs.StatInfo(ctx, o.new); err == nil && !sources[o.new] {
+			return fmt.Errorf("target already exists: %s", vfs.Base(o.new))
+		}
 	}
 
 	for i := range ops {
@@ -176,10 +227,10 @@ func (m *Manager) renameBatchRemote(pairs []RenamePair, sourceSet map[string]boo
 	}
 	for i := range ops {
 		if err := vfs.Rename(ctx, ops[i].temp, ops[i].new); err != nil {
-			for j := i - 1; j >= 0; j-- {
-				_ = vfs.Rename(ctx, ops[j].new, ops[j].old)
+			for j := 0; j < i; j++ {
+				_ = vfs.Rename(ctx, ops[j].new, ops[j].temp)
 			}
-			for j := i; j < len(ops); j++ {
+			for j := 0; j < len(ops); j++ {
 				_ = vfs.Rename(ctx, ops[j].temp, ops[j].old)
 			}
 			return err

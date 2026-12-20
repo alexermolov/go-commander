@@ -103,6 +103,10 @@ func (m *Manager) runRemote(opts CopyOptions) ([]string, error) {
 // runRemoteSource transfers one planned source (see runRemote). Moving
 // removes the source at the end unless any of its files was skipped.
 func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) error {
+	// Staging root used when a move overwrites an existing directory: the tree
+	// is transferred next to the target and swapped in only after every file
+	// arrived, so a skipped or failed file never destroys the existing target.
+	staging := ""
 	// Root conflict: a copy merges into an existing directory (like the
 	// local pipeline's MkdirAll); a move prompts, matching moveDir.
 	if sp.isDir {
@@ -122,9 +126,7 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 					return nil
 				}
 				if d.overwrite {
-					if err := vfs.RemoveAll(ctx, sp.dst); err != nil {
-						return err
-					}
+					staging = stagingRemoteName(ctx, sp.dst)
 				}
 			}
 		} else if err != nil && !vfs.IsRemote(sp.dst) {
@@ -138,21 +140,46 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 		}
 	}
 
+	items := sp.items
+	if staging != "" {
+		items = make([]remoteItem, len(sp.items))
+		for i, it := range sp.items {
+			rel := strings.TrimLeft(strings.TrimPrefix(it.dst, sp.dst), `/\`)
+			nd := staging
+			if rel != "" {
+				nd = vfs.Join(staging, rel)
+			}
+			rebased := it
+			rebased.dst = nd
+			items[i] = rebased
+		}
+	}
+	cleanupStaging := staging != ""
+	defer func() {
+		if cleanupStaging {
+			_ = vfs.RemoveAll(context.Background(), staging)
+		}
+	}()
+
 	// Directories first (parents before children).
-	for _, it := range sp.items {
+	anySkipped := false
+	for _, it := range items {
 		if !it.isDir {
 			continue
 		}
 		if err := vfs.Mkdir(ctx, it.dst); err != nil && !remoteExists(ctx, it.dst) {
-			if _, ferr := r.fail(ctx, it.dst, 0, 0, err); ferr != nil {
+			skipped, ferr := r.fail(ctx, it.dst, 0, 0, err)
+			if ferr != nil {
 				return ferr
+			}
+			if skipped {
+				anySkipped = true
 			}
 		}
 	}
 
 	// File-by-file transfer with conflict resolution.
-	anySkipped := false
-	for _, it := range sp.items {
+	for _, it := range items {
 		if err := r.ps.wait(ctx); err != nil {
 			return err
 		}
@@ -166,6 +193,21 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 		anySkipped = anySkipped || skipped
 	}
 
+	if staging != "" {
+		if anySkipped {
+			// Skipped entries stay in the source; the staged partial copy is
+			// dropped by the deferred cleanup and the target stays as it was.
+			return nil
+		}
+		if err := vfs.RemoveAll(ctx, sp.dst); err != nil {
+			return err
+		}
+		if err := vfs.Rename(ctx, staging, sp.dst); err != nil {
+			return err
+		}
+		cleanupStaging = false
+	}
+
 	// Moving removes the source once it is fully copied.
 	if r.opts.Op == "move" && !anySkipped {
 		if err := vfs.RemoveAll(ctx, sp.src); err != nil {
@@ -173,6 +215,22 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 		}
 	}
 	return nil
+}
+
+// stagingRemoteName returns a free hidden sibling path of dst (local or remote)
+// used to stage overwriting transfers before the swap.
+func stagingRemoteName(ctx context.Context, dst string) string {
+	dir, base := vfs.Parent(dst), vfs.Base(dst)
+	for i := 0; ; i++ {
+		name := fmt.Sprintf(".%s.gcmv.tmp", base)
+		if i > 0 {
+			name = fmt.Sprintf(".%s.gcmv-%d.tmp", base, i)
+		}
+		candidate := vfs.Join(dir, name)
+		if !remoteExists(ctx, candidate) {
+			return candidate
+		}
+	}
 }
 
 // skipRemotePlan advances progress past a whole skipped source and records
@@ -280,6 +338,7 @@ func walkRemote(ctx context.Context, root string, fn func(p string, fi fs.FileIn
 // the file was skipped (so a move keeps its source).
 func (r *copyRun) transferRemote(ctx context.Context, it remoteItem) (bool, error) {
 	dst := it.dst
+	overwrite := false
 	if st, err := vfs.StatInfo(ctx, dst); err == nil {
 		if st.IsDir() {
 			return r.fail(ctx, it.src, it.size, 1, fmt.Errorf("cannot overwrite directory %q with a file", dst))
@@ -299,33 +358,48 @@ func (r *copyRun) transferRemote(ctx context.Context, it remoteItem) (bool, erro
 			return true, nil
 		}
 		dst = d.dst
-		if d.overwrite {
-			// Writers truncate, but an explicit remove keeps the
-			// "overwrite" semantics honest for every protocol.
-			if err := vfs.Remove(ctx, dst); err != nil && !os.IsNotExist(err) {
-				return r.fail(ctx, it.src, it.size, 1, err)
-			}
-		}
+		overwrite = d.overwrite
 	}
 
+	// An overwrite is written to a temporary sibling first; the existing target
+	// is removed only once the new content is complete, so a read failure or a
+	// cancellation never destroys the target.
+	writeDst := dst
+	staging := ""
+	if overwrite {
+		staging = stagingRemoteName(ctx, dst)
+		writeDst = staging
+	}
 	rc, _, err := vfs.OpenFile(ctx, it.src)
 	if err != nil {
 		return r.fail(ctx, it.src, it.size, 1, err)
 	}
 	defer rc.Close()
-	wc, err := vfs.Create(ctx, dst, it.size)
+	wc, err := vfs.Create(ctx, writeDst, it.size)
 	if err != nil {
 		return r.fail(ctx, it.src, it.size, 1, err)
 	}
 	if err := copyWithProgress(ctx, wc, rc, it.src, r.ps); err != nil {
 		wc.Close()
 		// A half-written target is removed so a retry starts clean.
-		_ = vfs.Remove(ctx, dst)
+		_ = vfs.Remove(ctx, writeDst)
 		return r.fail(ctx, it.src, it.size, 1, err)
 	}
 	if err := wc.Close(); err != nil {
-		_ = vfs.Remove(ctx, dst)
+		_ = vfs.Remove(ctx, writeDst)
 		return r.fail(ctx, it.src, it.size, 1, err)
+	}
+	if staging != "" {
+		// Writers truncate, but an explicit remove keeps the "overwrite"
+		// semantics honest for every protocol.
+		if err := vfs.Remove(ctx, dst); err != nil && !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err) {
+			_ = vfs.Remove(ctx, staging)
+			return r.fail(ctx, it.src, it.size, 1, err)
+		}
+		if err := vfs.Rename(ctx, staging, dst); err != nil {
+			_ = vfs.Remove(ctx, staging)
+			return r.fail(ctx, it.src, it.size, 1, err)
+		}
 	}
 	r.ps.fileDone(it.src)
 	return false, nil
@@ -385,18 +459,24 @@ func (m *Manager) deleteRemote(req DeleteRequest) ([]string, error) {
 		decide = func(context.Context, string, error) DeleteChoice { return DeleteAbort }
 	}
 	skipAll := false
+	var skipped []string
 	decideRecorded := func(c context.Context, p string, cerr error) DeleteChoice {
 		if skipAll {
+			if !vfs.IsRemote(p) {
+				skipped = append(skipped, p)
+			}
 			return DeleteSkip
 		}
 		choice := decide(c, p, cerr)
 		if choice == DeleteSkipAll {
 			skipAll = true
 		}
+		if (choice == DeleteSkip || choice == DeleteSkipAll) && !vfs.IsRemote(p) {
+			skipped = append(skipped, p)
+		}
 		return choice
 	}
 
-	var skipped []string
 	var err error
 	for i, p := range req.Paths {
 		if werr := ps.wait(ctx); werr != nil {

@@ -986,10 +986,18 @@ function makeName(original: string, index: number, o: NameOptions): string {
   const { base, ext } = splitName(original);
   if (o.mask.trim()) {
     const counter = String(o.start + index).padStart(Math.max(0, o.digits), '0');
-    return o.mask
-      .replace(/\{name\}/gi, base)
-      .replace(/\{ext\}/gi, ext)
-      .replace(/\{n\}/gi, counter);
+    // Substitute in one pass with a function replacer so "$" in a file name is
+    // kept literally and a name containing "{ext}"/"{n}" is not re-expanded.
+    return o.mask.replace(/\{(name|ext|n)\}/gi, (_m, token: string) => {
+      const k = token.toLowerCase();
+      if (k === 'name') {
+        return base;
+      }
+      if (k === 'ext') {
+        return ext;
+      }
+      return counter;
+    });
   }
   return applyReplace(original, o.search, o.repl, o.caseSensitive);
 }

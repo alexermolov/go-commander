@@ -144,6 +144,7 @@ func (s *Ops) queueWorker() {
 		}
 		s.emitQueue()
 		res := e.run()
+		s.mu.Lock()
 		if res.Canceled {
 			e.q.State = "canceled"
 		} else if res.Conflict != "" {
@@ -154,6 +155,7 @@ func (s *Ops) queueWorker() {
 			e.q.State = "done"
 		}
 		e.q.Result = &res
+		s.mu.Unlock()
 		s.emitQueue()
 	}
 }

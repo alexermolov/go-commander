@@ -371,6 +371,7 @@ func (r *copyRun) handleFile(ctx context.Context, mode, displayPath, srcReal, ds
 
 // copyInto performs the actual file copy and conflict resolution.
 func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, srcReal, dst string, entry planEntry) error {
+	var overwrite bool
 	if st, err := os.Stat(dst); err == nil {
 		if st.IsDir() {
 			return fmt.Errorf("cannot overwrite directory %q with a file", dst)
@@ -386,28 +387,50 @@ func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, srcReal, dst 
 			return rerr
 		}
 		if d.skip {
-			r.ps.fileDone(displayPath)
+			r.accountSkip(displayPath, entry.size, 1)
 			return nil
 		}
-		if d.overwrite {
-			if err := os.Remove(dst); err != nil {
-				return err
-			}
-		}
+		overwrite = d.overwrite
 		dst = d.dst
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
+	// An existing target is replaced only after the new content is fully
+	// written to a staged sibling, so a read error or a locked source never
+	// destroys the target.
+	target := dst
+	staging := ""
+	if overwrite {
+		staging = stagingName(dst)
+		target = staging
+	}
+	commit := func() error {
+		if staging == "" {
+			return nil
+		}
+		if err := os.Remove(dst); err != nil {
+			os.Remove(staging)
+			return err
+		}
+		if err := os.Rename(staging, dst); err != nil {
+			os.Remove(staging)
+			return err
+		}
+		return nil
+	}
 	if entry.isLink {
-		if err := createSymlink(entry.linkTarget, dst, entry.linkIsDir); err != nil {
+		if err := createSymlink(entry.linkTarget, target, entry.linkIsDir); err != nil {
 			return fmt.Errorf("%s: %w", displayPath, err)
 		}
 		if !entry.modTime.IsZero() {
-			_ = os.Chtimes(dst, time.Now(), entry.modTime)
+			_ = os.Chtimes(target, time.Now(), entry.modTime)
 		}
 		if srcReal != "" {
-			_ = applyPermissions(srcReal, dst, entry)
+			_ = applyPermissions(srcReal, target, entry)
+		}
+		if err := commit(); err != nil {
+			return err
 		}
 		r.ps.fileDone(displayPath)
 		return nil
@@ -417,23 +440,27 @@ func (r *copyRun) copyInto(ctx context.Context, mode, displayPath, srcReal, dst 
 		return fmt.Errorf("%s: %w", displayPath, err)
 	}
 	defer rc.Close()
-	out, err := os.Create(dst)
+	out, err := os.Create(target)
 	if err != nil {
 		return err
 	}
 	if err := copyWithProgress(ctx, out, rc, displayPath, r.ps); err != nil {
 		out.Close()
-		os.Remove(dst)
+		os.Remove(target)
 		return err
 	}
 	if err := out.Close(); err != nil {
+		os.Remove(target)
 		return err
 	}
 	if !entry.modTime.IsZero() {
-		_ = os.Chtimes(dst, time.Now(), entry.modTime)
+		_ = os.Chtimes(target, time.Now(), entry.modTime)
 	}
 	if srcReal != "" {
-		_ = applyPermissions(srcReal, dst, entry)
+		_ = applyPermissions(srcReal, target, entry)
+	}
+	if err := commit(); err != nil {
+		return err
 	}
 	r.ps.fileDone(displayPath)
 	return nil
@@ -509,13 +536,18 @@ func (r *copyRun) failPlan(ctx context.Context, sp *sourcePlan, err error) error
 	return nil
 }
 
-// accountSkip advances progress past a skipped path so the bar can still reach
-// 100% and records it in the skipped list.
-func (r *copyRun) accountSkip(path string, size int64, files int) {
-	r.ps.p.Done += size
+// addDoneBytes advances the byte counter without emitting an event.
+func (r *copyRun) addDoneBytes(n int64) {
+	r.ps.p.Done += n
 	if r.ps.p.Total > 0 && r.ps.p.Done > r.ps.p.Total {
 		r.ps.p.Done = r.ps.p.Total
 	}
+}
+
+// accountSkip advances progress past a skipped path so the bar can still reach
+// 100% and records it in the skipped list.
+func (r *copyRun) accountSkip(path string, size int64, files int) {
+	r.addDoneBytes(size)
 	r.ps.fileCount += files
 	r.ps.p.Files = r.ps.fileCount
 	r.ps.p.File = path
@@ -581,6 +613,7 @@ func (r *copyRun) moveFile(ctx context.Context, sp *sourcePlan, dst string) erro
 		dst = d.dst
 	}
 	if err := osRename(sp.vpath, dst); err == nil {
+		r.addDoneBytes(entry.size)
 		r.ps.fileDone(sp.vpath)
 		return nil
 	}
@@ -632,6 +665,7 @@ func (r *copyRun) replaceFile(ctx context.Context, sp *sourcePlan, entry planEnt
 			_ = osRename(staging, sp.vpath)
 			return r.failPlan(ctx, sp, err)
 		}
+		r.addDoneBytes(entry.size)
 		r.ps.fileDone(sp.vpath)
 		return nil
 	}
@@ -701,9 +735,10 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 	return nil
 }
 
-// markPlanDone advances the file counter over a whole source plan that was
+// markPlanDone advances progress over a whole source plan that was
 // transferred in a single step (a directory rename).
 func (r *copyRun) markPlanDone(sp *sourcePlan) {
+	r.addDoneBytes(sp.total)
 	for range sp.entries {
 		r.ps.fileDone(sp.vpath)
 	}
@@ -725,7 +760,7 @@ func (r *copyRun) copyDirTree(ctx context.Context, sp *sourcePlan, dst string) (
 	var dirMetas []dirMeta
 	anySkipped := false
 	for _, entry := range sp.entries {
-		if err := ctx.Err(); err != nil {
+		if err := r.ps.wait(ctx); err != nil {
 			return false, err
 		}
 		target := filepath.Join(dst, filepath.FromSlash(entry.rel))

@@ -34,15 +34,13 @@ func (m *Manager) Extract(req ExtractRequest) error {
 	if len(req.Sources) == 0 {
 		return errors.New("no sources")
 	}
-	if st, err := os.Stat(req.DestDir); err != nil || !st.IsDir() {
-		return fmt.Errorf("destination %q is not a directory", req.DestDir)
-	}
-	// Extraction unpacks into a real directory; a network destination would
-	// need the remote copy pipeline. Copy the archive to the network location
-	// after extracting locally instead.
 	if vfs.IsRemote(req.DestDir) {
 		return errors.New("extracting to network locations is not supported; extract locally and copy the result")
 	}
+	if st, err := os.Stat(req.DestDir); err != nil || !st.IsDir() {
+		return fmt.Errorf("destination %q is not a directory", req.DestDir)
+	}
+	// Extraction unpacks into a real directory.
 	for _, src := range req.Sources {
 		if vfs.IsRemote(src) {
 			return errors.New("extracting archives stored on network locations is not supported; copy the archive to a local folder first")
