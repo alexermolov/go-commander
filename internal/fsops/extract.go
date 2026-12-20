@@ -73,7 +73,7 @@ func (m *Manager) Extract(req ExtractRequest) error {
 		}
 		plans = append(plans, sp)
 		total += sp.total
-		totalFiles += len(sp.entries)
+		totalFiles += sp.fileCount()
 	}
 
 	ps := m.newProgress(req.OpID, "extract", total, totalFiles)

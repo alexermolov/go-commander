@@ -107,10 +107,14 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 	// is transferred next to the target and swapped in only after every file
 	// arrived, so a skipped or failed file never destroys the existing target.
 	staging := ""
+	// Renamed destination used when the user keeps both trees: the transfer
+	// goes to the uniquified name instead of merging into the existing one.
+	renameDst := ""
 	// Root conflict: a copy merges into an existing directory (like the
-	// local pipeline's MkdirAll); a move prompts, matching moveDir.
+	// local pipeline's MkdirAll); a move prompts on any existing target
+	// (file or directory), matching moveDir.
 	if sp.isDir {
-		if st, err := vfs.StatInfo(ctx, sp.dst); err == nil && st.IsDir() {
+		if st, err := vfs.StatInfo(ctx, sp.dst); err == nil && (st.IsDir() || r.opts.Op == "move") {
 			if r.opts.Op == "move" {
 				d, rerr := r.resolveConflict(ctx, r.opts.Mode, sp.dst, st, ConflictInfo{
 					Path:        sp.dst,
@@ -127,6 +131,8 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 				}
 				if d.overwrite {
 					staging = stagingRemoteName(ctx, sp.dst)
+				} else if d.dst != sp.dst {
+					renameDst = d.dst
 				}
 			}
 		} else if err != nil && !vfs.IsRemote(sp.dst) {
@@ -141,13 +147,19 @@ func (r *copyRun) runRemoteSource(ctx context.Context, sp remoteSourcePlan) erro
 	}
 
 	items := sp.items
-	if staging != "" {
+	if staging != "" || renameDst != "" {
+		// Rebase every destination onto the staging root or the renamed
+		// destination; the relative layout stays, only the root moves.
+		target := staging
+		if renameDst != "" {
+			target = renameDst
+		}
 		items = make([]remoteItem, len(sp.items))
 		for i, it := range sp.items {
 			rel := strings.TrimLeft(strings.TrimPrefix(it.dst, sp.dst), `/\`)
-			nd := staging
+			nd := target
 			if rel != "" {
-				nd = vfs.Join(staging, rel)
+				nd = vfs.Join(target, rel)
 			}
 			rebased := it
 			rebased.dst = nd

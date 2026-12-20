@@ -36,6 +36,19 @@ type sourcePlan struct {
 	total   int64
 }
 
+// fileCount returns the number of non-directory entries (files and symlinks)
+// in the plan — exactly the entries the copy pipeline reports one by one, so
+// progress totals match the per-file counter.
+func (sp *sourcePlan) fileCount() int {
+	n := 0
+	for _, e := range sp.entries {
+		if !e.isDir {
+			n++
+		}
+	}
+	return n
+}
+
 // buildPlan enumerates a source (real file, real directory or anything inside
 // an archive).
 func buildPlan(ctx context.Context, vpath string) (*sourcePlan, error) {

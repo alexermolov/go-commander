@@ -31,6 +31,35 @@ func TestMoveProgressCountsBytesOnRename(t *testing.T) {
 	}
 }
 
+func TestCopyDirProgressCountsOnlyFiles(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	dstDir := filepath.Join(root, "dst")
+	writeFile(t, filepath.Join(srcDir, "a.txt"), "hello")
+	writeFile(t, filepath.Join(srcDir, "sub", "b.txt"), "world!!")
+	writeFile(t, filepath.Join(srcDir, "sub", "deeper", "c.txt"), "x")
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m, events := newManager(t)
+	if _, err := m.Run(CopyOptions{OpID: "copy-dir", Op: "copy", Sources: []string{srcDir}, DestDir: dstDir, Mode: "ask"}); err != nil {
+		t.Fatalf("copy dir: %v", err)
+	}
+	if len(*events) == 0 {
+		t.Fatal("no progress events emitted")
+	}
+	last := (*events)[len(*events)-1]
+	// Directories are not files: the totals must count only file entries,
+	// otherwise Files never reaches TotalFs and the UI stalls below 100%.
+	if !last.Finished || last.TotalFs != 3 || last.Files != last.TotalFs {
+		t.Fatalf("last event = %+v; want finished with Files==TotalFs==3", last)
+	}
+	if last.Done != last.Total {
+		t.Fatalf("last event = %+v; want Done==Total", last)
+	}
+}
+
 func TestCopyConflictSkipAdvancesProgress(t *testing.T) {
 	root := t.TempDir()
 	srcDir := filepath.Join(root, "src")

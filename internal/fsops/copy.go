@@ -218,7 +218,7 @@ func (m *Manager) Run(opts CopyOptions) ([]string, error) {
 		}
 		plans = append(plans, sp)
 		total += sp.total
-		totalFiles += len(sp.entries)
+		totalFiles += sp.fileCount()
 	}
 
 	ps := m.newProgress(opts.OpID, opts.Op, total, totalFiles)
@@ -526,7 +526,7 @@ func (r *copyRun) failPlan(ctx context.Context, sp *sourcePlan, err error) error
 	if rem := sp.total - doneBytes; rem > 0 {
 		r.ps.p.Done += rem
 	}
-	if rem := len(sp.entries) - doneFiles; rem > 0 {
+	if rem := sp.fileCount() - doneFiles; rem > 0 {
 		r.ps.fileCount += rem
 		r.ps.p.Files = r.ps.fileCount
 	}
@@ -709,7 +709,7 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 			return rerr
 		}
 		if d.skip {
-			r.accountSkip(sp.vpath, sp.total, len(sp.entries))
+			r.accountSkip(sp.vpath, sp.total, sp.fileCount())
 			return nil
 		}
 		if d.overwrite {
@@ -739,7 +739,7 @@ func (r *copyRun) moveDir(ctx context.Context, sp *sourcePlan, dst string) error
 // transferred in a single step (a directory rename).
 func (r *copyRun) markPlanDone(sp *sourcePlan) {
 	r.addDoneBytes(sp.total)
-	for range sp.entries {
+	for i := 0; i < sp.fileCount(); i++ {
 		r.ps.fileDone(sp.vpath)
 	}
 }
