@@ -47,7 +47,7 @@ export type Dialog =
   | { kind: 'newfile'; base: string }
   | { kind: 'rename'; base: string; source: string }
   | { kind: 'bulkrename'; entries: BulkRenameEntry[] }
-  | { kind: 'delete'; targets: string[]; names: string[] }
+  | { kind: 'delete'; targets: string[]; names: string[]; recycle?: boolean }
   | { kind: 'properties'; path: string }
   | { kind: 'network' }
   | { kind: 'newitemhours'; defaultValue: string };
@@ -304,6 +304,7 @@ export default function DialogHost({ onToast }: DialogHostProps) {
         <DeleteDialog
           targets={dialog.targets}
           names={dialog.names}
+          recycle={dialog.recycle}
           onEnqueued={onOpEnqueued}
           onClose={onClose}
         />

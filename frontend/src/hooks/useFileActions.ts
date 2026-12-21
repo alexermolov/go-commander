@@ -47,7 +47,7 @@ export interface FileActions {
   startExtract: (folder: boolean) => void;
   startMkdir: () => void;
   startNewFile: () => void;
-  startDelete: () => void;
+  startDelete: (recycle?: boolean) => void;
   startRename: () => void;
   startBulkRename: () => void;
   startProperties: () => void;
@@ -318,7 +318,7 @@ export function useFileActions({
     setDialog({ kind: 'newfile', base: t('dialog.defaultNewFile') });
   }, [addToast, setDialog, t]);
 
-  const startDelete = useCallback(() => {
+  const startDelete = useCallback((recycle?: boolean) => {
     const paths = selectedPaths();
     if (paths.length === 0) {
       return;
@@ -340,7 +340,12 @@ export function useFileActions({
       setDialog({ kind: 'archivedelete', archive: archives[0], targets: paths });
       return;
     }
-    setDialog({ kind: 'delete', targets: paths, names: paths.map((p) => baseName(p)) });
+    setDialog({
+      kind: 'delete',
+      targets: paths,
+      names: paths.map((p) => baseName(p)),
+      recycle: recycle ?? true,
+    });
   }, [addToast, selectedPaths, setDialog, t]);
 
   const startRename = useCallback(() => {

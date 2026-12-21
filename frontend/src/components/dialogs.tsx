@@ -605,6 +605,8 @@ export function SaveAsDialog({ title, label, defaultPath, onSave, onClose }: Sav
 interface DeleteProps {
   targets: string[];
   names: string[];
+  /** Initial checkbox state; false opens the dialog in permanent mode. */
+  recycle?: boolean;
   /** Called with the op id once the operation has been queued. */
   onEnqueued: (opId: string) => void;
   onClose: () => void;
@@ -612,9 +614,9 @@ interface DeleteProps {
 
 // DeleteDialog confirms the deletion, queues it and closes. Progress and
 // errors are reported by the queue panel.
-export function DeleteDialog({ targets, names, onEnqueued, onClose }: DeleteProps) {
+export function DeleteDialog({ targets, names, recycle: initialRecycle = true, onEnqueued, onClose }: DeleteProps) {
   const { t } = useI18n();
-  const [recycle, setRecycle] = useState(true);
+  const [recycle, setRecycle] = useState(initialRecycle);
   const [error, setError] = useState('');
   const opIdRef = useRef(uid());
   const confirmRef = useRef<HTMLButtonElement>(null);

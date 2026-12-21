@@ -41,7 +41,7 @@ export interface GlobalKeyActions {
   startBulkRename: () => void;
   startRename: () => void;
   startMkdir: () => void;
-  startDelete: () => void;
+  startDelete: (recycle?: boolean) => void;
   startProperties: () => void;
   copyPath: () => void;
   setFilter: (side: Side, value: string) => void;
@@ -396,9 +396,13 @@ export function runGlobalKey(e: KeyboardEvent, o: GlobalKeyOptions): void {
       a.startMkdir();
       return;
     case 'F8':
-    case 'Delete':
       e.preventDefault();
       a.startDelete();
+      return;
+    case 'Delete':
+      e.preventDefault();
+      // Shift+Delete opens the dialog with "move to recycle bin" unchecked.
+      a.startDelete(!e.shiftKey);
       return;
     default:
       break;
