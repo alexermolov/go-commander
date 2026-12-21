@@ -10,6 +10,7 @@
 
 import { create } from 'zustand';
 import { useDialogsStore } from './dialogsStore';
+import { useOpsStore } from './opsStore';
 import type { CompareFile, DiffState, Side, ViewerState } from '../types';
 
 interface UiState {
@@ -75,7 +76,8 @@ export const useUiStore = create<UiState>((set) => ({
 }));
 
 // True while any overlay that owns the keyboard is open. Combines this store's
-// overlays with the modal dialog/password prompt from the dialogs store, so the
+// overlays with the modal dialog/password prompt from the dialogs store and the
+// operation prompt (delete/copy error or conflict) from the ops store, so the
 // keyboard layer does not have to enumerate them itself.
 export function useOverlayOpen(): boolean {
   const uiOpen = useUiStore(
@@ -88,5 +90,6 @@ export function useOverlayOpen(): boolean {
       s.finderOpen,
   );
   const dialogOpen = useDialogsStore((s) => s.dialog !== null || s.passwordPrompt !== null);
-  return uiOpen || dialogOpen;
+  const promptOpen = useOpsStore((s) => s.prompt !== null);
+  return uiOpen || dialogOpen || promptOpen;
 }

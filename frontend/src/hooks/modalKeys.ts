@@ -1,8 +1,8 @@
 // Shared keyboard handling for modal dialogs. Every dialog uses this so the
-// same keys work everywhere: Escape closes (unless a guard blocks it) and the
-// arrow keys move focus between controls, including checkboxes, instead of
-// only relying on Tab. Text fields keep the horizontal arrows for the caret,
-// while the vertical arrows still jump to the next/previous control.
+// same keys work everywhere: Escape closes (unless a guard blocks it), Tab and
+// the arrow keys move focus between controls, including checkboxes, while
+// staying inside the dialog. Text fields keep the horizontal arrows for the
+// caret, while the vertical arrows still jump to the next/previous control.
 
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
@@ -52,7 +52,30 @@ export function handleModalKeyDown(
     }
     return;
   }
-  if (!arrowNav || !modal) {
+  if (!modal) {
+    return;
+  }
+  if (e.key === 'Tab') {
+    // Keep keyboard focus cycling inside the dialog instead of escaping to the
+    // panel behind it.
+    const list = Array.from(modal.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+    if (list.length === 0) {
+      return;
+    }
+    const current = document.activeElement as HTMLElement | null;
+    const idx = current ? list.indexOf(current) : -1;
+    const next =
+      idx >= 0
+        ? (idx + (e.shiftKey ? -1 : 1) + list.length) % list.length
+        : e.shiftKey
+          ? list.length - 1
+          : 0;
+    e.preventDefault();
+    e.stopPropagation();
+    list[next]?.focus();
+    return;
+  }
+  if (!arrowNav) {
     return;
   }
   const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight';

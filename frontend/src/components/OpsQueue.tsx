@@ -224,7 +224,9 @@ function OpPromptModal({ prompt, onDone }: { prompt: OpPrompt; onDone: () => voi
     );
     const focusTarget = list.find((el) => el.tagName === 'BUTTON') ?? list[0];
     focusTarget?.focus();
-  }, [prompt.event.opId]);
+    // Re-run for every prompt, not just when the op changes: consecutive errors
+    // of the same delete/copy op share an opId but replace the modal's content.
+  }, [prompt]);
 
   if (prompt.kind === 'conflict') {
     const e = prompt.event;
