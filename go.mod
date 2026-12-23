@@ -9,7 +9,7 @@ require (
 	github.com/hirochachacha/go-smb2 v1.1.0
 	github.com/jlaffaye/ftp v0.2.1
 	github.com/mholt/archives v0.1.5
-	github.com/pkg/sftp v1.13.9
+	github.com/pkg/sftp v1.13.13
 	github.com/studio-b12/gowebdav v0.11.0
 	github.com/wailsapp/wails/v2 v2.17.2
 	golang.org/x/crypto v0.59.0
