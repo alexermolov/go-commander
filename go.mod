@@ -7,7 +7,7 @@ require (
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/go-ole/go-ole v1.3.0
 	github.com/hirochachacha/go-smb2 v1.1.0
-	github.com/jlaffaye/ftp v0.2.1
+	github.com/jlaffaye/ftp v0.2.4
 	github.com/mholt/archives v0.1.5
 	github.com/pkg/sftp v1.13.9
 	github.com/studio-b12/gowebdav v0.11.0
