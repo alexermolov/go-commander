@@ -173,7 +173,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const t = get().panels[s].tabs[get().panels[s].active];
     const p = t ? parentOf(t.path) : null;
     if (t && p) {
-      void get().load(s, t.id, p);
+      void get().load(s, t.id, p, { focusName: baseName(t.path) });
     }
   },
 

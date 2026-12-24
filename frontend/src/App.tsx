@@ -348,7 +348,7 @@ export default function App() {
       if (row.parent) {
         const p = parentOf(t.path);
         if (p) {
-          void load(s, t.id, p);
+          void load(s, t.id, p, { focusName: baseName(t.path) });
         }
         return;
       }
