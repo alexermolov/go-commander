@@ -82,19 +82,19 @@ func buildLevel(ctx context.Context, path string) (archiveLevel, error) {
 	case archives.Zip:
 		z := fm
 		z.TextEncoding = archiveTextEncoding
-		lv.fsys = &archives.ArchiveFS{Path: path, Format: z, Context: ctx}
+		lv.fsys = &archives.ArchiveFS{Path: path, Format: normalizeFormat(z), Context: ctx}
 	case archives.SevenZip:
 		sz := fm
 		sz.Password = PasswordFor(path)
-		lv.fsys = &archives.ArchiveFS{Path: path, Format: sz, Context: ctx}
+		lv.fsys = &archives.ArchiveFS{Path: path, Format: normalizeFormat(sz), Context: ctx}
 		lv.passwordCapable, lv.probe = true, true
 	case archives.Rar:
 		r := fm
 		r.Password = PasswordFor(path)
-		lv.fsys = &archives.ArchiveFS{Path: path, Format: r, Context: ctx}
+		lv.fsys = &archives.ArchiveFS{Path: path, Format: normalizeFormat(r), Context: ctx}
 		lv.passwordCapable, lv.probe = true, true
 	case archives.Extractor:
-		lv.fsys = &archives.ArchiveFS{Path: path, Format: fm, Context: ctx}
+		lv.fsys = &archives.ArchiveFS{Path: path, Format: normalizeFormat(fm), Context: ctx}
 	case archives.Compression:
 		lv.fsys = &archives.FileFS{Path: path, Compression: fm}
 	default:

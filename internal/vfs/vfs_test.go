@@ -377,3 +377,69 @@ func TestSortEntriesNatural(t *testing.T) {
 		t.Errorf("sortEntries order = %q, want %q", got, want)
 	}
 }
+
+// TestZipBackslashPaths verifies that ZIP entries using backslash path separators
+// (produced by some Windows archivers) are treated as nested directories.
+func TestZipBackslashPaths(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(root, "bs.zip")
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create(`pdl\test.pdl`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Root listing should show "pdl" as a directory, not a flat file.
+	entries, err := ListDir(context.Background(), out+`\`)
+	if err != nil {
+		t.Fatalf("ListDir root: %v", err)
+	}
+	var foundDir bool
+	for _, e := range entries {
+		if e.Name == "pdl" && e.IsDir {
+			foundDir = true
+		}
+	}
+	if !foundDir {
+		t.Errorf("expected directory pdl in root, got: %v", listNames(entries))
+	}
+
+	// Inside "pdl" should be "test.pdl" as a regular file.
+	entries, err = ListDir(context.Background(), out+`\pdl`)
+	if err != nil {
+		t.Fatalf("ListDir pdl: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name != "test.pdl" || entries[0].IsDir {
+		t.Errorf("expected file test.pdl inside pdl, got: %v", listNames(entries))
+	}
+
+	// Opening the nested file must succeed and report the correct base name.
+	rc, info, err := OpenFile(context.Background(), out+`\pdl\test.pdl`)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello" {
+		t.Errorf("content = %q, want hello", data)
+	}
+	if info.Name() != "test.pdl" {
+		t.Errorf("info.Name() = %q, want test.pdl", info.Name())
+	}
+}

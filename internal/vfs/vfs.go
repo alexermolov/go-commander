@@ -124,7 +124,14 @@ func FileSystemFor(ctx context.Context, realPath string) (fs.FS, error) {
 	if fsys, ok := archiveFSWithTextEncoding(ctx, realPath); ok {
 		return fsys, nil
 	}
-	return archives.FileSystem(ctx, realPath, nil)
+	fsys, err := archives.FileSystem(ctx, realPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	if afs, ok := fsys.(*archives.ArchiveFS); ok {
+		afs.Format = normalizeFormat(afs.Format)
+	}
+	return fsys, nil
 }
 
 // archiveFSWithTextEncoding builds an ArchiveFS with CP866 name decoding for
@@ -148,7 +155,9 @@ func archiveFSWithTextEncoding(ctx context.Context, realPath string) (fs.FS, boo
 		return nil, false
 	}
 	z.TextEncoding = archiveTextEncoding
-	return &archives.ArchiveFS{Path: realPath, Format: z, Context: ctx}, true
+	afs := &archives.ArchiveFS{Path: realPath, Format: z, Context: ctx}
+	afs.Format = normalizeFormat(afs.Format)
+	return afs, true
 }
 
 // Resolve returns the real on-disk path and the inner archive path for a
@@ -231,6 +240,95 @@ func listReal(dir string, showHidden bool) ([]Entry, error) {
 func nameOf(name string) string {
 	// Some archive formats store directory entries with a trailing slash.
 	return strings.TrimSuffix(name, "/")
+}
+
+// normFileInfo wraps fs.FileInfo and overrides Name.
+type normFileInfo struct {
+	fs.FileInfo
+	name string
+}
+
+func (fi normFileInfo) Name() string { return fi.name }
+
+// normFile wraps fs.File so that Stat returns the normalized name.
+type normFile struct {
+	fs.File
+	name string
+}
+
+func (f normFile) Stat() (fs.FileInfo, error) {
+	info, err := f.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return normFileInfo{FileInfo: info, name: f.name}, nil
+}
+
+// normalizeArchiveEntry rewrites backslashes to forward slashes in the archive
+// entry name and in the embedded FileInfo so that mholt/archives sees it as a
+// nested path.
+func normalizeArchiveEntry(fi *archives.FileInfo) {
+	if strings.Contains(fi.NameInArchive, `\`) {
+		normalized := path.Clean(strings.ReplaceAll(fi.NameInArchive, `\`, "/"))
+		fi.NameInArchive = normalized
+		fi.FileInfo = normFileInfo{FileInfo: fi.FileInfo, name: path.Base(normalized)}
+		if fi.Open != nil {
+			name := path.Base(normalized)
+			oldOpen := fi.Open
+			fi.Open = func() (fs.File, error) {
+				f, err := oldOpen()
+				if err != nil {
+					return nil, err
+				}
+				return normFile{File: f, name: name}, nil
+			}
+		}
+	}
+	if strings.Contains(fi.LinkTarget, `\`) {
+		fi.LinkTarget = strings.ReplaceAll(fi.LinkTarget, `\`, "/")
+	}
+}
+
+// normExtractor wraps an archives.Extractor and normalizes backslash path
+// separators to forward slashes in entry names. Some Windows archivers store
+// backslashes, which mholt/archives treats as literal file-name characters
+// because it only splits on forward slashes.
+type normExtractor struct {
+	inner archives.Extractor
+}
+
+func (e *normExtractor) Extract(ctx context.Context, source io.Reader, handler archives.FileHandler) error {
+	return e.inner.Extract(ctx, source, func(ctx context.Context, fi archives.FileInfo) error {
+		normalizeArchiveEntry(&fi)
+		return handler(ctx, fi)
+	})
+}
+
+// normExtraction is like normExtractor but satisfies archives.Extraction
+// (which embeds Format methods in addition to Extractor).
+type normExtraction struct {
+	archives.Extraction
+}
+
+func (e *normExtraction) Extract(ctx context.Context, source io.Reader, handler archives.FileHandler) error {
+	return e.Extraction.Extract(ctx, source, func(ctx context.Context, fi archives.FileInfo) error {
+		normalizeArchiveEntry(&fi)
+		return handler(ctx, fi)
+	})
+}
+
+// normalizeFormat wraps archive formats so that backslash path separators are
+// treated the same as forward-slash separators.
+func normalizeFormat(format archives.Extractor) archives.Extractor {
+	if ca, ok := format.(archives.CompressedArchive); ok {
+		ca.Extraction = &normExtraction{Extraction: ca.Extraction}
+		return ca
+	}
+	if ca, ok := format.(*archives.CompressedArchive); ok {
+		ca.Extraction = &normExtraction{Extraction: ca.Extraction}
+		return ca
+	}
+	return &normExtractor{inner: format}
 }
 
 // EntryFrom builds an Entry for a real on-disk file at fullPath. It is used by
