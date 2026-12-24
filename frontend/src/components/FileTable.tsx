@@ -257,9 +257,6 @@ const FileRow = memo(function FileRow({
         }
       }}
       onContextMenu={(e) => {
-        if (!entry) {
-          return;
-        }
         e.preventDefault();
         onCursor(index);
         onContextMenu?.(row, e);

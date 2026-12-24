@@ -463,12 +463,11 @@ export default function App() {
   // openRowContextMenu handles a right-click on a file row.
   const openRowContextMenu = useCallback(
     (s: Side, row: Row, e: React.MouseEvent) => {
-      const entry = row.entry;
       const t = activeTabOf(useSessionStore.getState().panels[s]);
-      if (!entry || !t) {
+      if (!t) {
         return;
       }
-      const path = joinPath(t.path, entry.name);
+      const path = row.parent ? t.path : joinPath(t.path, row.entry!.name);
       const dpr = window.devicePixelRatio || 1;
       void invokeContextMenu(
         path,
@@ -481,15 +480,20 @@ export default function App() {
 
   // openCursorContextMenu opens the context menu for the focused row (keyboard).
   const openCursorContextMenu = useCallback(() => {
-    const cur = cursorEntry();
-    if (!cur) {
+    const st = useSessionStore.getState();
+    const tab = activeTabOf(st.panels[st.side]);
+    if (!tab) {
       return;
     }
-    const st = useSessionStore.getState();
-    const cursor = activeTabOf(st.panels[st.side])?.cursor ?? 0;
-    const point = cursorRowClientPoint(st.side, cursor);
-    void invokeContextMenu(cur.path, point.x, point.y);
-  }, [cursorEntry, invokeContextMenu]);
+    const rows = rowsFor(st.panels[st.side]);
+    const row = rows[tab.cursor];
+    if (!row) {
+      return;
+    }
+    const path = row.parent ? tab.path : joinPath(tab.path, row.entry!.name);
+    const point = cursorRowClientPoint(st.side, tab.cursor);
+    void invokeContextMenu(path, point.x, point.y);
+  }, [invokeContextMenu]);
 
   const toggleSelect = useCallback(
     (s: Side, name: string) =>
