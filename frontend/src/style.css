@@ -777,21 +777,40 @@ kbd {
 }
 
 .file-row.selected {
-  background: rgba(var(--accent-rgb), 0.16);
+  background: rgba(var(--accent-rgb), 0.07);
 }
 
 .file-row.cursor {
-  background: var(--accent-bg);
-  border-color: var(--accent-strong);
+  background: var(--panel-3);
+  border-color: var(--border-strong);
   border-radius: 4px;
 }
 
 .file-row.cursor .col-attr,
 .file-row.cursor .col-date {
-  color: var(--accent-text);
+  color: var(--text-dim);
 }
 
 .file-row.selected.cursor {
+  background: var(--panel-3);
+}
+
+/* Accent highlight only in the focused panel, matching its border. */
+.panel.active .file-row.selected {
+  background: rgba(var(--accent-rgb), 0.16);
+}
+
+.panel.active .file-row.cursor {
+  background: var(--accent-bg);
+  border-color: var(--accent-strong);
+}
+
+.panel.active .file-row.cursor .col-attr,
+.panel.active .file-row.cursor .col-date {
+  color: var(--accent-text);
+}
+
+.panel.active .file-row.selected.cursor {
   background: var(--selected-strong);
 }
 
