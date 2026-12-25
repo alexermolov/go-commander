@@ -357,6 +357,57 @@ function cmpText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+// naturalNumberWidth mirrors naturalNumberWidth in internal/vfs/vfs.go. Names
+// are reduced to keys of the same shape so the frontend and backend agree on
+// natural, case-insensitive order (and, incidentally, keep dot-prefixed names
+// like ".git" before digits and letters because '.' sorts before them).
+const naturalNumberWidth = 20;
+
+// naturalKey lowercases a name and zero-pads every digit run so that a plain
+// string comparison reproduces natural numeric order ("file2" < "file10").
+function naturalKey(name: string): string {
+  const lower = name.toLowerCase();
+  if (!/[0-9]/.test(lower)) {
+    return lower;
+  }
+  const parts: string[] = [];
+  let i = 0;
+  while (i < lower.length) {
+    const c = lower.charCodeAt(i);
+    if (c < 48 || c > 57) {
+      let j = i + 1;
+      while (j < lower.length) {
+        const d = lower.charCodeAt(j);
+        if (d >= 48 && d <= 57) {
+          break;
+        }
+        j++;
+      }
+      parts.push(lower.slice(i, j));
+      i = j;
+      continue;
+    }
+    let j = i;
+    while (j < lower.length) {
+      const d = lower.charCodeAt(j);
+      if (d < 48 || d > 57) {
+        break;
+      }
+      j++;
+    }
+    let digits = lower.slice(i, j).replace(/^0+/, '');
+    if (digits === '') {
+      digits = '0';
+    }
+    if (digits.length < naturalNumberWidth) {
+      parts.push('0'.repeat(naturalNumberWidth - digits.length));
+    }
+    parts.push(digits);
+    i = j;
+  }
+  return parts.join('');
+}
+
 // reverseNameGroups turns a listing that the backend already returned in
 // directories-first, name-ascending order into directories-first,
 // name-descending order without re-sorting the whole directory.
@@ -387,8 +438,10 @@ function reverseRange<T>(arr: T[], start: number, end: number): void {
 // large listings with an Intl.Collator used to cost hundreds of milliseconds
 // and made entering a folder with many files stutter.
 //
-// The remaining keys sort a copy and fall back to a plain name comparison on
-// ties (cheap) rather than a per-comparison collator.
+// The remaining keys sort a copy and fall back to the natural name key on
+// ties (precomputed once per entry, cheap) rather than a per-comparison
+// collator. Directories have no meaningful extension, so sorting by extension
+// orders them by name.
 export function sortEntries<T extends { isDir: boolean; name: string; ext: string; size: number; modTime: number }>(
   entries: T[],
   key: 'name' | 'ext' | 'size' | 'date',
@@ -397,23 +450,37 @@ export function sortEntries<T extends { isDir: boolean; name: string; ext: strin
   if (key === 'name') {
     return dir === 1 ? entries : reverseNameGroups(entries);
   }
-  const sorted = [...entries];
-  sorted.sort((a, b) => {
+  const keyed = entries.map((entry) => ({
+    entry,
+    nameKey: naturalKey(entry.name),
+    extKey: entry.isDir ? '' : entry.ext.toLowerCase(),
+  }));
+  keyed.sort((x, y) => {
+    const a = x.entry;
+    const b = y.entry;
     if (a.isDir !== b.isDir) {
       return a.isDir ? -1 : 1;
     }
     let r = 0;
     if (key === 'ext') {
-      r = cmpText(a.ext, b.ext);
+      if (!a.isDir) {
+        r = cmpText(x.extKey, y.extKey);
+      }
+      if (r === 0) {
+        r = cmpText(x.nameKey, y.nameKey);
+      }
     } else if (key === 'size') {
       r = a.size - b.size;
+      if (r === 0) {
+        r = cmpText(x.nameKey, y.nameKey);
+      }
     } else {
       r = a.modTime - b.modTime;
-    }
-    if (r === 0) {
-      r = cmpText(a.name, b.name);
+      if (r === 0) {
+        r = cmpText(x.nameKey, y.nameKey);
+      }
     }
     return r * dir;
   });
-  return sorted;
+  return keyed.map((k) => k.entry);
 }
