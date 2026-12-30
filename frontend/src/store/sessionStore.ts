@@ -124,7 +124,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
             const entries = res.entries ?? [];
             const parentRow = parentOf(path) ? 1 : 0;
             const count = parentRow + entries.length;
-            const remembered = t.cursorMem[path];
+            // A remembered cursor position is only restored when reloading the
+            // same location (refresh, history, session boot). Fresh navigation
+            // into a folder (push) always starts on the first row.
+            const remembered = pushing ? undefined : t.cursorMem[path];
             const maxIndex = Math.max(0, count - 1);
             let nextCursor =
               remembered !== undefined
