@@ -15,27 +15,27 @@
     "@codemirror/search": "^6.5.11",
     "@codemirror/state": "^6.5.2",
     "@codemirror/theme-one-dark": "^6.1.3",
-    "@codemirror/view": "^6.38.6",
+    "@codemirror/view": "^6.44.5",
     "@types/diff": "^7.0.2",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/xterm": "^5.5.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
-    "diff": "^9.0.0",
-    "lucide-react": "^0.545.0",
-    "mermaid": "^12.4.1",
-    "pdfjs-dist": "^4.10.38",
+    "diff": "^10.0.1",
+    "lucide-react": "^1.96.0",
+    "mermaid": "^13.0.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "@vitejs/plugin-react": "^5.0.0",
-    "typescript": "^5.6.3",
-    "vite": "^7.0.0",
-    "vite-plugin-static-copy": "^3.4.0"
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-static-copy": "^4.1.1"
   }
 }
